@@ -87,7 +87,7 @@ func TestFASTicketHappyPath(t *testing.T) {
 		t.Fatal("الصفحة مفيهاش تذكرة")
 	}
 	p := s.store.Profiles()[0]
-	codes, err := s.store.GenerateCards(p.ID, 1, "b", "", 8)
+	codes, err := s.store.GenerateCards(p.ID, 1, "b", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +106,7 @@ func TestFASTicketHappyPath(t *testing.T) {
 func TestApplyUsageSurvivesRestart(t *testing.T) {
 	s := testServer(t)
 	p := s.store.Profiles()[0]
-	codes, _ := s.store.GenerateCards(p.ID, 1, "b", "", 8)
+	codes, _ := s.store.GenerateCards(p.ID, 1, "b", "")
 	sess, err := s.store.LoginCard(codes[0], "AA:BB:CC:00:00:04", "10.0.0.12", time.Now().Unix())
 	if err != nil {
 		t.Fatal(err)
@@ -127,7 +127,7 @@ func TestApplyUsageSurvivesRestart(t *testing.T) {
 func TestQuotaSplitAndNeverZero(t *testing.T) {
 	s := testServer(t)
 	p, _ := s.store.UpsertProfile(Profile{Name: "بيانات", DownKbps: 10240, UpKbps: 4096, DataMB: 100, SharedUsers: 2})
-	codes, _ := s.store.GenerateCards(p.ID, 1, "b", "", 8)
+	codes, _ := s.store.GenerateCards(p.ID, 1, "b", "")
 	code := codes[0]
 	s1, err := s.store.LoginCard(code, "AA:BB:CC:00:00:05", "10.0.0.13", time.Now().Unix())
 	if err != nil {
@@ -148,7 +148,7 @@ func TestQuotaSplitAndNeverZero(t *testing.T) {
 		t.Fatalf("السرعة اتقسمت غلط: %d", s2.RateDown)
 	}
 	p2, _ := s.store.UpsertProfile(Profile{Name: "صغير", DownKbps: 4096, UpKbps: 2048, DataMB: 1})
-	c2, _ := s.store.GenerateCards(p2.ID, 1, "b2", "", 8)
+	c2, _ := s.store.GenerateCards(p2.ID, 1, "b2", "")
 	s.store.mu.Lock()
 	s.store.db.Cards[normalizeCode(c2[0])].UsedBytes = 1024*1024 - 100
 	s.store.mu.Unlock()
@@ -188,7 +188,7 @@ func TestDisableKeepsSessionWhenDeauthFails(t *testing.T) {
 	os.WriteFile(bad, []byte("#!/bin/sh\nexit 1\n"), 0o755)
 	s.nds = &NDS{Path: bad}
 	p := s.store.Profiles()[0]
-	codes, _ := s.store.GenerateCards(p.ID, 1, "b", "", 8)
+	codes, _ := s.store.GenerateCards(p.ID, 1, "b", "")
 	if _, err := s.store.LoginCard(codes[0], "AA:BB:CC:00:00:08", "10.0.0.16", time.Now().Unix()); err != nil {
 		t.Fatal(err)
 	}
@@ -208,7 +208,7 @@ func TestDisableKeepsSessionWhenDeauthFails(t *testing.T) {
 func TestDeleteActiveCardRefused(t *testing.T) {
 	s := testServer(t)
 	p := s.store.Profiles()[0]
-	codes, _ := s.store.GenerateCards(p.ID, 1, "b", "", 8)
+	codes, _ := s.store.GenerateCards(p.ID, 1, "b", "")
 	if _, err := s.store.LoginCard(codes[0], "AA:BB:CC:00:00:09", "10.0.0.17", time.Now().Unix()); err != nil {
 		t.Fatal(err)
 	}
@@ -295,7 +295,7 @@ func TestStoreRecoversFromBackup(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := st.Profiles()[0]
-	if _, err := st.GenerateCards(p.ID, 2, "b", "", 8); err != nil {
+	if _, err := st.GenerateCards(p.ID, 2, "b", ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.Save(); err != nil {
@@ -318,8 +318,8 @@ func TestStoreRecoversFromBackup(t *testing.T) {
 func TestCardsByBatch(t *testing.T) {
 	s := testServer(t)
 	p := s.store.Profiles()[0]
-	s.store.GenerateCards(p.ID, 5, "batch-1", "", 8)
-	s.store.GenerateCards(p.ID, 3, "batch-2", "", 8)
+	s.store.GenerateCards(p.ID, 5, "batch-1", "")
+	s.store.GenerateCards(p.ID, 3, "batch-2", "")
 	req := httptest.NewRequest("GET", "/api/cards/batch/x", nil)
 	req.SetPathValue("batch", "batch-1")
 	rec := httptest.NewRecorder()

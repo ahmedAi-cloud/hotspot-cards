@@ -198,12 +198,26 @@ else
 	warn "لو عايز تقفل البورت على جهاز واحد: ADMIN_MAC=AA:BB:CC:DD:EE:FF sh install.sh"
 fi
 
-# BinAuth: بيتأكد إن الجلسة جاية من صفحتنا ويسجل الحدود
+# BinAuth: بيتأكد إن الجلسة جاية من صفحتنا ويسجل الحدود.
+# لازم حاجتين مع بعض: option binauth يشاور على سكربت openNDS (اللي بينده),
+# وcustombinauth يشاور على سكربتنا (اللي بيتحمّل جواه). من غير الأولى مفيش نداء أصلاً.
+BINAUTH_LOG=""
+for c in /usr/lib/opennds/binauth_log.sh /usr/lib/opennds/binauth_log; do
+	if [ -x "$c" ]; then
+		BINAUTH_LOG="$c"
+		break
+	fi
+done
 if [ -f "$(dirname "$0")/openwrt/binauth.sh" ]; then
 	install -m 0755 "$(dirname "$0")/openwrt/binauth.sh" "$DIR/binauth.sh"
 	uci -q set opennds.@opennds[0].custombinauth="$DIR/binauth.sh"
+	if [ -n "$BINAUTH_LOG" ]; then
+		uci -q set opennds.@opennds[0].binauth="$BINAUTH_LOG"
+		say "BinAuth اتسطّب: $DIR/binauth.sh (بينده من $BINAUTH_LOG)"
+	else
+		warn "مش لاقي binauth_log.sh بتاع openNDS — الحدود هتتطبق بالـ ndsctl بس، مش من أول لحظة"
+	fi
 	uci -q commit opennds
-	say "BinAuth اتسطّب في $DIR/binauth.sh"
 else
 	warn "ملف binauth.sh مش جنب السكربت — BinAuth مش هيتسطّب"
 fi

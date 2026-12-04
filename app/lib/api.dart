@@ -160,14 +160,12 @@ class Api {
     required int count,
     required String batch,
     required String note,
-    required int codeLen,
   }) async {
     final d = await _send('POST', '/api/cards/batch', body: {
       'profile_id': profileId,
       'count': count,
       'batch': batch,
       'note': note,
-      'code_len': codeLen,
     });
     return ((d['codes'] as List?) ?? []).map((e) => e.toString()).toList();
   }

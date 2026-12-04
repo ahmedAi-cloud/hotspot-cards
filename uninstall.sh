@@ -5,11 +5,18 @@ set -e
 /etc/init.d/hotspotd stop 2>/dev/null || true
 /etc/init.d/hotspotd disable 2>/dev/null || true
 rm -f /etc/init.d/hotspotd /usr/bin/hotspotd
+# سكربت BinAuth لازم يتمسح، وإلا openNDS هيفضل يرفض أي دخول بعده
+rm -f /etc/hotspotd/binauth.sh /etc/hotspotd/token
 uci -q delete opennds.@opennds[0].fasport
 uci -q delete opennds.@opennds[0].faspath
 uci -q delete opennds.@opennds[0].fas_secure_enabled
 uci -q delete opennds.@opennds[0].faskey
 uci -q delete opennds.@opennds[0].users_to_router
+uci -q delete opennds.@opennds[0].custombinauth
+# binauth نفسه منمسحوش: ده بتاع openNDS الأصلي. بنرجّعه لأصله بس لو كنا غيّرناه
+if [ -x /usr/lib/opennds/binauth_log.sh ]; then
+	uci -q set opennds.@opennds[0].binauth='/usr/lib/opennds/binauth_log.sh'
+fi
 uci -q commit opennds || true
 # رجّع التسريع لأصله (المسيح كان مقفول في التسطيب)
 uci -q delete firewall.@defaults[0].flow_offloading || true

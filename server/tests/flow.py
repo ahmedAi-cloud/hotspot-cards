@@ -12,6 +12,13 @@ os.makedirs(os.path.dirname(STUB), exist_ok=True)
 shutil.copyfile(os.path.join(_HERE, "stub_ndsctl.sh"), STUB)
 os.chmod(STUB, 0o755)
 BIN = os.environ.get("HOTSPOTD_BIN", "/tmp/hotspotd")
+# `ip` وهمي: التحقق من جدول الجيران بيفضل شغال زي على الراوتر بالظبط
+STUB_BIN = "/tmp/stub/bin"
+os.makedirs(STUB_BIN, exist_ok=True)
+shutil.copyfile(os.path.join(_HERE, "stub_ip.sh"), os.path.join(STUB_BIN, "ip"))
+os.chmod(os.path.join(STUB_BIN, "ip"), 0o755)
+NEIGH = "/tmp/stub/neigh.txt"
+LAST = {"mac": ""}
 STATE = "/tmp/stub/clients.json"
 CALLS = "/tmp/stub/calls.log"
 DB = "/tmp/stub/test.db.json"
@@ -37,6 +44,7 @@ def api(path, method="GET", body=None, token=TOKEN):
         return e.code, json.loads(e.read().decode())
 
 def fas_get(mac, ip="127.0.0.1", origin="http://example.com/", gw=True):
+    set_neigh(ip, mac)
     gwp = ", gatewayaddress=192.168.1.1, authdir=/opennds_auth/" if gw else ""
     raw = "clientip=%s, clientmac=%s, gatewayname=test, hid=abc123%s, originurl=%s, clientif=br-lan" % (ip, mac, gwp, origin)
     b = base64.b64encode(raw.encode()).decode()
@@ -47,6 +55,7 @@ def fas_get(mac, ip="127.0.0.1", origin="http://example.com/", gw=True):
 
 def fas_post(b, code, ticket="", ip="127.0.0.1"):
     """يرجع (status, html) — مش بيرمي استثناء على 403."""
+    set_neigh(ip, LAST["mac"])
     data = urllib.parse.urlencode({"fas": b, "code": code, "t": ticket}).encode()
     req = urllib.request.Request(FAS + "/login", data=data, method="POST")
     req.add_header("Content-Type", "application/x-www-form-urlencoded")
@@ -76,17 +85,64 @@ def write_ndsconf():
     with open(NDSCONF, "w") as f:
         f.write("config opennds 'opennds'\n\toption faskey 'testfaskey123'\n\toption fas_secure_enabled '1'\n")
 
+def set_neigh(ip, mac):
+    """نسجّل في جدول الجيران الوهمي إن الـ ip ده تابع للـ mac."""
+    LAST["mac"] = mac
+    lines = []
+    if os.path.exists(NEIGH):
+        lines = [l for l in open(NEIGH).read().splitlines() if l.split()[:1] != [ip]]
+    lines.append("%s %s" % (ip, mac))
+    with open(NEIGH, "w") as f:
+        f.write("\n".join(lines) + "\n")
+
 def reset():
-    for p in (STATE, CALLS, DB):
+    for p in (STATE, CALLS, DB, NEIGH):
         if os.path.exists(p):
             os.remove(p)
+
+def check_neighbor_gate(env):
+    """تشغيل حقيقي للبرنامج مع -neigh on: بلوب مزوّر لازم يترفض."""
+    api_port, fas_port = "18081", "12081"
+    proc = subprocess.Popen([BIN, "-api", "127.0.0.1:" + api_port, "-fas", "127.0.0.1:" + fas_port,
+                             "-db", DB + ".neigh", "-token", TOKEN, "-ndsctl", STUB,
+                             "-poll", "3", "-opennds-conf", NDSCONF],
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
+    try:
+        time.sleep(1.2)
+        raw = "clientip=127.0.0.1, clientmac=AA:11:22:33:44:55, gatewayname=test, hid=forge, gatewayaddress=192.168.1.1, authdir=/opennds_auth/, originurl=http://x/, clientif=br-lan"
+        blob = base64.b64encode(raw.encode()).decode()
+        url = "http://127.0.0.1:%s/fas?fas=%s" % (fas_port, urllib.parse.quote(blob))
+        code = 0
+        try:
+            with urllib.request.urlopen(url, timeout=15) as r:
+                code = r.status
+        except urllib.error.HTTPError as e:
+            code = e.code
+        check("real binary refuses forged MAC on GET (neigh on)", code == 403, code)
+        data = urllib.parse.urlencode({"fas": blob, "code": "12345678", "t": "x"}).encode()
+        req = urllib.request.Request("http://127.0.0.1:%s/login" % fas_port, data=data, method="POST")
+        req.add_header("Content-Type", "application/x-www-form-urlencoded")
+        pcode = 0
+        try:
+            with urllib.request.urlopen(req, timeout=15) as r:
+                pcode = r.status
+        except urllib.error.HTTPError as e:
+            pcode = e.code
+        check("real binary refuses forged MAC on POST (neigh on)", pcode == 403, pcode)
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=10)
+        except Exception:
+            proc.kill()
+
 
 def main():
     reset()
     write_ndsconf()
-    env = dict(os.environ, PATH="/usr/local/go/bin:" + os.environ.get("PATH", ""))
+    env = dict(os.environ, PATH=STUB_BIN + ":/usr/local/go/bin:" + os.environ.get("PATH", ""), STUB_NEIGH_FILE=NEIGH)
     proc = subprocess.Popen([BIN, "-api", ":18080", "-fas", ":12080",
-                             "-db", DB, "-token", TOKEN, "-ndsctl", STUB, "-poll", "3", "-neigh", "off", "-opennds-conf", NDSCONF],
+                             "-db", DB, "-token", TOKEN, "-ndsctl", STUB, "-poll", "3", "-opennds-conf", NDSCONF],
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
     try:
         time.sleep(1.2)
@@ -226,7 +282,7 @@ def main():
         # 20 persistence across restart
         proc.terminate(); proc.wait(timeout=10)
         proc = subprocess.Popen([BIN, "-api", "127.0.0.1:18080", "-fas", "127.0.0.1:12080",
-                                 "-db", DB, "-token", TOKEN, "-ndsctl", STUB, "-poll", "3", "-neigh", "off", "-opennds-conf", NDSCONF],
+                                 "-db", DB, "-token", TOKEN, "-ndsctl", STUB, "-poll", "3", "-opennds-conf", NDSCONF],
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
         time.sleep(1.2)
         st, r = api("/api/cards?q=" + code)
@@ -237,6 +293,8 @@ def main():
             proc.wait(timeout=10)
         except Exception:
             proc.kill()
+    # 21) البصمة الحقيقية: الباينري مع التحقق من جدول الجيران (زي الراوتر)
+    check_neighbor_gate(env)
     print("\n%d failed" % len(fails))
     return 1 if fails else 0
 

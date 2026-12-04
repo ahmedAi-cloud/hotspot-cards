@@ -12,7 +12,7 @@
 | PUT | `/api/profiles/{id}` | تعديل بروفايل |
 | DELETE | `/api/profiles/{id}` | حذف بروفايل |
 | GET | `/api/cards?q=&status=&profile=&limit=&offset=&batch=&code=` | قائمة الكروت. `batch` بفلتر دفعة، و`code` بيرجع كارت واحد بالكود بالظبط |
-| POST | `/api/cards/batch` | توليد دفعة `{profile_id,count,batch,note,code_len}` |
+| POST | `/api/cards/batch` | توليد دفعة `{profile_id,count,batch,note}` |
 | POST | `/api/cards/import` | استيراد `{profile_id,codes:[],note}` |
 | GET | `/api/cards/batch/{batch}` | كل كروت دفعة (لإعادة الطبع من غير ما الأكواد تفضل في الذاكرة) |
 | GET | `/api/cards/{code}` | كارت واحد + جلساته (`card` كائن واحد مش مصفوفة) |
@@ -35,5 +35,5 @@
 ```sh
 curl -s -H "X-Token: SECRET" http://192.168.1.1:8080/api/stats
 curl -s -H "X-Token: SECRET" -X POST http://192.168.1.1:8080/api/cards/batch \
-  -d '{"profile_id":"p_xxx","count":40,"batch":"4 ديسمبر","note":"","code_len":8}'
+  -d '{"profile_id":"p_xxx","count":40,"batch":"4 ديسمبر","note":""}'
 ```

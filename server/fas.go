@@ -388,7 +388,13 @@ func (s *Server) clearFailures(ip string) {
 
 // customField: البيانات اللي بتوصل BinAuth مع الجلسة
 func customField(sess Session, code string) string {
-	return fmt.Sprintf("hc1|%s|%d|%d|%d|%d", code, sess.RateUp, sess.RateDown, sess.QuotaUpKB, sess.QuotaDnKB)
+	// الترتيب: الكود، الرفع، التحميل، quota الرفع، quota التحميل، مدة الجلسة بالدقايق
+	sessionMin := int(sess.LimitSec / 60)
+	if sess.LimitSec > 0 && sess.LimitSec%60 != 0 {
+		sessionMin++
+	}
+	return fmt.Sprintf("hc1|%s|%d|%d|%d|%d|%d", code, sess.RateUp, sess.RateDown,
+		sess.QuotaUpKB, sess.QuotaDnKB, sessionMin)
 }
 
 func (s *Server) handleFASLogin(w http.ResponseWriter, r *http.Request) {
@@ -399,6 +405,9 @@ func (s *Server) handleFASLogin(w http.ResponseWriter, r *http.Request) {
 	st := s.store.Settings()
 	info := parseFAS(r.PostFormValue("fas"))
 	code := strings.TrimSpace(r.PostFormValue("code"))
+	if len(code) > 24 {
+		code = code[:24] // حد للطول قبل أي معالجة
+	}
 	tid := r.PostFormValue("t")
 	if info.ClientMAC == "" || info.ClientIP == "" {
 		s.renderForm(w, st, info, "", "افتح الصفحة من الشبكة الأول")
@@ -418,8 +427,7 @@ func (s *Server) handleFASLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// P0-1: ولازم يكون معاه تذكرة أصدرناها إحنا في GET
-	t, ok := s.useTicket(tid, info)
-	if !ok {
+	if _, ok := s.useTicket(tid, info); !ok {
 		log.Printf("محاولة دخول من غير تذكرة صالحة من %s", info.ClientIP)
 		s.noteFailure(info.ClientIP)
 		http.Error(w, "الصفحة قديمة، حدّثها وجرب تاني", 403)
@@ -445,7 +453,6 @@ func (s *Server) handleFASLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	s.clearFailures(info.ClientIP)
 	s.burnTicket(tid)
-	_ = t
 
 	sessionMin := int(sess.LimitSec / 60)
 	if sess.LimitSec > 0 && sess.LimitSec%60 != 0 {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"sort"
 	"strings"
@@ -51,6 +52,8 @@ type Session struct {
 	LimitByts int64  `json:"limit_bytes"`
 	SnapSec   int64  `json:"snap_sec"`
 	SnapBytes int64  `json:"snap_bytes"`
+	Seen      bool   `json:"seen"`       // ظهر في ndsctl مرة واحدة على الأقل
+	MissCount int    `json:"miss_count"` // دورات متتالية مش ظاهر فيها
 	RateUp    int    `json:"rate_up"`
 	RateDown  int    `json:"rate_down"`
 	QuotaUpKB int64  `json:"quota_up_kb"`
@@ -142,7 +145,9 @@ func (s *Store) saveLocked() error {
 		return err
 	}
 	if _, statErr := os.Stat(s.path); statErr == nil {
-		_ = os.Rename(s.path, s.path+".bak")
+		if berr := os.Rename(s.path, s.path+".bak"); berr != nil {
+			log.Printf("تحذير: مش قادر أعمل نسخة احتياطية %s.bak: %v", s.path, berr)
+		}
 	}
 	if err := os.Rename(tmp, s.path); err != nil {
 		return err
@@ -187,6 +192,9 @@ func (s *Store) UpsertProfile(p Profile) (Profile, error) {
 	defer s.mu.Unlock()
 	if strings.TrimSpace(p.Name) == "" {
 		return Profile{}, errors.New("اسم البروفايل مطلوب")
+	}
+	if len([]rune(p.Name)) > 60 {
+		return Profile{}, errors.New("اسم البروفايل طويل أوي (60 حرف كحد أقصى)")
 	}
 	if p.DownKbps < 0 || p.UpKbps < 0 || p.SessionMin < 0 || p.UptimeMin < 0 || p.DataMB < 0 || p.ValidityDays < 0 {
 		return Profile{}, errors.New("القيم مش ممكن تكون بالسالب")
@@ -412,7 +420,7 @@ func randToken(n int) string {
 // CardCodeLen: طول كود الكارت بالأرقام. 8 أرقام عشوائية، من غير حروف ولا شرطة.
 const CardCodeLen = 8
 
-func newCardCode(_ int) string {
+func newCardCode() string {
 	b := make([]byte, CardCodeLen)
 	if _, err := rand.Read(b); err != nil {
 		// احتياطي: لو العشوائية فشلت لأي سبب
@@ -426,13 +434,13 @@ func newCardCode(_ int) string {
 	return string(b)
 }
 
-func (s *Store) GenerateCards(profileID string, count int, batch, note string, lenChars int) ([]string, error) {
+func (s *Store) GenerateCards(profileID string, count int, batch, note string) ([]string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if count <= 0 || count > 5000 {
 		return nil, errors.New("العدد لازم يكون بين 1 و 5000")
 	}
-	// الكود بقى 8 أرقام ثابتة — بنتجاهل أي طول قديم جاي من التطبيق
+	// الكود 8 أرقام ثابتة (من غير طول متغيّر)
 	ok := false
 	for _, p := range s.db.Profiles {
 		if p.ID == profileID {
@@ -442,12 +450,18 @@ func (s *Store) GenerateCards(profileID string, count int, batch, note string, l
 	if !ok {
 		return nil, errors.New("البروفايل مش موجود")
 	}
+	if len([]rune(batch)) > 60 {
+		return nil, errors.New("اسم الدفعة طويل أوي (60 حرف كحد أقصى)")
+	}
+	if len([]rune(note)) > 200 {
+		return nil, errors.New("الملاحظة طويلة أوي (200 حرف كحد أقصى)")
+	}
 	now := time.Now().Unix()
 	var codes []string
 	for i := 0; i < count; i++ {
 		var code string
 		for tries := 0; tries < 200; tries++ {
-			code = newCardCode(lenChars)
+			code = newCardCode()
 			if _, exists := s.db.Cards[normalizeCode(code)]; !exists {
 				break
 			}
@@ -550,6 +564,33 @@ func (s *Store) SessionsFor(code string) []Session {
 		}
 	}
 	return out
+}
+
+// MarkSeen: الجهاز ظهر في ndsctl — الجلسة بقت مؤكدة.
+func (s *Store) MarkSeen(sessionID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if ss, ok := s.db.Sessions[sessionID]; ok {
+		ss.Seen = true
+		ss.MissCount = 0
+	}
+}
+
+// MarkMissing: الجلسة مش ظاهرة في ndsctl في الدورة دي. بترجع true لو لازم تتقفل:
+// بعد ما تكون اتشافت مرة (الجهاز خرج فعلاً)، أو بعد grace دورات من غير ما تشوفها
+// (عشان الـ poll ميجريش ورا openNDS قبل ما يوثّق الجهاز ويحوّل الكارت لمجانية).
+func (s *Store) MarkMissing(sessionID string, grace int) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ss, ok := s.db.Sessions[sessionID]
+	if !ok {
+		return false
+	}
+	if ss.Seen {
+		return true
+	}
+	ss.MissCount++
+	return ss.MissCount >= grace
 }
 
 func (s *Store) ActiveSessionByMAC(mac string) (*Session, bool) {
@@ -665,6 +706,7 @@ func (s *Store) LoginCard(code, mac, ip string, now int64) (Session, error) {
 		QuotaUpKB: quotaKB,
 		QuotaDnKB: quotaKB,
 		Active:    true,
+		Seen:      false,
 	}
 	s.db.Sessions[sess.ID] = sess
 	if err := s.saveLocked(); err != nil {

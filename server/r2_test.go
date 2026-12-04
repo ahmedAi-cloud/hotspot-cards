@@ -50,7 +50,7 @@ func TestFASNeighborMatchAllows(t *testing.T) {
 	withNeigh(s, "AA:BB:CC:00:00:50")
 	blob := fasBlob("AA:BB:CC:00:00:50", "10.0.0.50", "hidOK", "http://x/")
 	p := s.store.Profiles()[0]
-	codes, _ := s.store.GenerateCards(p.ID, 1, "b", "", 8)
+	codes, _ := s.store.GenerateCards(p.ID, 1, "b", "")
 
 	req := httptest.NewRequest("GET", "/fas?fas="+url.QueryEscape(blob), nil)
 	rec := httptest.NewRecorder()
@@ -76,7 +76,7 @@ func TestLoginRedirectsToOpenNDSWithRhid(t *testing.T) {
 	withNeigh(s, "AA:BB:CC:00:00:60")
 	blob := fasBlob("AA:BB:CC:00:00:60", "10.0.0.60", "hidR", "http://example.com/a")
 	p := s.store.Profiles()[0]
-	codes, _ := s.store.GenerateCards(p.ID, 1, "b", "", 8)
+	codes, _ := s.store.GenerateCards(p.ID, 1, "b", "")
 
 	req := httptest.NewRequest("GET", "/fas?fas="+url.QueryEscape(blob), nil)
 	rec := httptest.NewRecorder()
@@ -116,7 +116,7 @@ func TestLoginFallsBackToNdsctl(t *testing.T) {
 	raw := "clientip=10.0.0.70, clientmac=AA:BB:CC:00:00:70, gatewayname=test, hid=hidF, originurl=http://x/"
 	blob := base64.StdEncoding.EncodeToString([]byte(raw))
 	p := s.store.Profiles()[0]
-	codes, _ := s.store.GenerateCards(p.ID, 1, "b", "", 8)
+	codes, _ := s.store.GenerateCards(p.ID, 1, "b", "")
 
 	req := httptest.NewRequest("GET", "/fas?fas="+url.QueryEscape(blob), nil)
 	rec := httptest.NewRecorder()
@@ -138,7 +138,7 @@ func TestLimiterIgnoresNonGuessErrors(t *testing.T) {
 	s := testServer(t)
 	withNeigh(s, "AA:BB:CC:00:00:80")
 	p, _ := s.store.UpsertProfile(Profile{Name: "صغير", DownKbps: 4096, UpKbps: 2048, DataMB: 1, SharedUsers: 1})
-	codes, _ := s.store.GenerateCards(p.ID, 1, "b", "", 8)
+	codes, _ := s.store.GenerateCards(p.ID, 1, "b", "")
 	code := codes[0]
 	// نستهلك الكارت
 	s.store.mu.Lock()
@@ -174,7 +174,7 @@ func TestLimiterIgnoresNonGuessErrors(t *testing.T) {
 func TestDisabledCardDeauthRetried(t *testing.T) {
 	s := testServer(t)
 	p := s.store.Profiles()[0]
-	codes, _ := s.store.GenerateCards(p.ID, 1, "b", "", 8)
+	codes, _ := s.store.GenerateCards(p.ID, 1, "b", "")
 	sess, err := s.store.LoginCard(codes[0], "AA:BB:CC:00:00:90", "10.0.0.90", time.Now().Unix())
 	if err != nil {
 		t.Fatal(err)
@@ -194,7 +194,7 @@ func TestDisabledCardDeauthRetried(t *testing.T) {
 func TestCardGetReturnsObject(t *testing.T) {
 	s := testServer(t)
 	p := s.store.Profiles()[0]
-	codes, _ := s.store.GenerateCards(p.ID, 1, "b", "", 8)
+	codes, _ := s.store.GenerateCards(p.ID, 1, "b", "")
 	req := httptest.NewRequest("GET", "/api/cards/x", nil)
 	req.SetPathValue("code", codes[0])
 	rec := httptest.NewRecorder()
@@ -243,5 +243,62 @@ func TestNeighborRetriesBeforeRefusing(t *testing.T) {
 	}
 	if calls != 3 {
 		t.Fatalf("عدد المحاولات %d", calls)
+	}
+}
+
+// P0-B: الـ custom بيشيل كل الحدود اللي openNDS محتاجها
+func TestCustomCarriesAllLimits(t *testing.T) {
+	sess := Session{RateUp: 2048, RateDown: 10240, QuotaUpKB: 1048576, QuotaDnKB: 1048576, LimitSec: 3600}
+	got := customField(sess, "09109164")
+	want := "hc1|09109164|2048|10240|1048576|1048576|60"
+	if got != want {
+		t.Fatalf("custom=%q متوقع %q", got, want)
+	}
+}
+
+// P0-C: الجلسة اللي لسه ظهرتش في ndsctl مبتتقفلش في أول دورة
+func TestSessionNotClosedBeforeSeen(t *testing.T) {
+	s := testServer(t)
+	p := s.store.Profiles()[0]
+	codes, _ := s.store.GenerateCards(p.ID, 1, "b", "")
+	sess, err := s.store.LoginCard(codes[0], "AA:BB:CC:00:01:00", "10.0.2.1", time.Now().Unix())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.store.MarkMissing(sess.ID, 3) {
+		t.Fatal("اتقفلت في أول غياب قبل ما تتشاف")
+	}
+	if s.store.MarkMissing(sess.ID, 3) {
+		t.Fatal("اتقفلت في تاني غياب")
+	}
+	s.store.MarkSeen(sess.ID)
+	if !s.store.MarkMissing(sess.ID, 3) {
+		t.Fatal("بعد ما اتشافت واختفت لازم تتقفل فورا")
+	}
+	codes2, _ := s.store.GenerateCards(p.ID, 1, "b2", "")
+	sess2, err2 := s.store.LoginCard(codes2[0], "AA:BB:CC:00:01:01", "10.0.2.2", time.Now().Unix())
+	if err2 != nil {
+		t.Fatalf("جلسة تانية: %v", err2)
+	}
+	var closed bool
+	for i := 0; i < 3; i++ {
+		closed = s.store.MarkMissing(sess2.ID, 3)
+	}
+	if !closed {
+		t.Fatal("جلسة عمرها ما ظهرت مفيهاش timeout")
+	}
+}
+
+// P0-C: الاستهلاك في نافذة السباق مش بيضيع
+func TestUsageKeptWhileUnseen(t *testing.T) {
+	s := testServer(t)
+	p := s.store.Profiles()[0]
+	codes, _ := s.store.GenerateCards(p.ID, 1, "b", "")
+	sess, _ := s.store.LoginCard(codes[0], "AA:BB:CC:00:01:02", "10.0.2.3", time.Now().Unix())
+	s.store.ApplyUsage(sess.ID, 300, 500*1024*1024, time.Now().Unix())
+	s.store.MarkMissing(sess.ID, 3)
+	c, _ := s.store.Card(codes[0])
+	if c.UsedBytes != 500*1024*1024 {
+		t.Fatalf("الاستهلاك ضاع: %d", c.UsedBytes)
 	}
 }

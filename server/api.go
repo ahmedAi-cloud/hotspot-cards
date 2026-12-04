@@ -28,6 +28,19 @@ type Server struct {
 	fasSecure int
 }
 
+// maxBody: أي طلب JSON أكبر من كده بيترفض بدل ما يتقرأ في الذاكرة
+const maxBody = 1 << 20
+
+// decodeJSON: قراءة واحدة منضبطة لكل الهاندلرز — حد للحجم وبس
+func decodeJSON(w http.ResponseWriter, r *http.Request, v any) error {
+	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
+	dec := json.NewDecoder(r.Body)
+	if err := dec.Decode(v); err != nil {
+		return err
+	}
+	return nil
+}
+
 func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(code)
@@ -131,7 +144,7 @@ func (s *Server) handleProfilesList(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleProfileSave(w http.ResponseWriter, r *http.Request) {
 	var p Profile
-	if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
+	if err := decodeJSON(w, r, &p); err != nil {
 		writeErr(w, 400, "بيانات غلط")
 		return
 	}
@@ -161,6 +174,12 @@ func (s *Server) handleCardsList(w http.ResponseWriter, r *http.Request) {
 	if limit <= 0 {
 		limit = 200
 	}
+	if limit > 1000 {
+		limit = 1000
+	}
+	if offset < 0 {
+		offset = 0
+	}
 	cards, total := s.store.Cards(CardFilter{
 		Q: q.Get("q"), Exact: q.Get("code"), Batch: q.Get("batch"),
 		Status: q.Get("status"), Profile: q.Get("profile"),
@@ -175,13 +194,12 @@ func (s *Server) handleCardsBatch(w http.ResponseWriter, r *http.Request) {
 		Count     int    `json:"count"`
 		Batch     string `json:"batch"`
 		Note      string `json:"note"`
-		CodeLen   int    `json:"code_len"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+	if err := decodeJSON(w, r, &in); err != nil {
 		writeErr(w, 400, "بيانات غلط")
 		return
 	}
-	codes, err := s.store.GenerateCards(in.ProfileID, in.Count, in.Batch, in.Note, in.CodeLen)
+	codes, err := s.store.GenerateCards(in.ProfileID, in.Count, in.Batch, in.Note)
 	if err != nil {
 		writeErr(w, 400, err.Error())
 		return
@@ -195,7 +213,7 @@ func (s *Server) handleCardsImport(w http.ResponseWriter, r *http.Request) {
 		Codes     []string `json:"codes"`
 		Note      string   `json:"note"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+	if err := decodeJSON(w, r, &in); err != nil {
 		writeErr(w, 400, "بيانات غلط")
 		return
 	}
@@ -299,7 +317,7 @@ func (s *Server) handleSettingsGet(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleSettingsSave(w http.ResponseWriter, r *http.Request) {
 	var st Settings
-	if err := json.NewDecoder(r.Body).Decode(&st); err != nil {
+	if err := decodeJSON(w, r, &st); err != nil {
 		writeErr(w, 400, "بيانات غلط")
 		return
 	}

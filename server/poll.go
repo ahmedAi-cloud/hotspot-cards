@@ -28,6 +28,7 @@ func (s *Server) pollLoop(every time.Duration) {
 			if !ok {
 				continue
 			}
+			s.store.MarkSeen(sess.ID)
 			secs := atoiSafe(c.SessionSt)
 			if secs > 0 {
 				secs = now - secs
@@ -46,7 +47,11 @@ func (s *Server) pollLoop(every time.Duration) {
 			}
 		}
 		for _, sess := range s.store.ActiveSessions() {
-			if !present[upperMAC(sess.MAC)] {
+			if present[upperMAC(sess.MAC)] {
+				continue
+			}
+			if s.store.MarkMissing(sess.ID, 3) {
+				log.Printf("قفل جلسة %s (%s) — مش موجودة في openNDS", sess.Code, sess.MAC)
 				s.store.CloseSession(sess.ID, now)
 			}
 		}

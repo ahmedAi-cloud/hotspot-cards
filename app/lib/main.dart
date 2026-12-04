@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import 'api.dart';
 import 'models.dart';
+import 'secrets.dart';
 import 'sheet.dart';
 
 void main() {
@@ -34,9 +35,16 @@ class AppConfig {
       final f = _file();
       if (await f.exists()) {
         final j = jsonDecode(await f.readAsString()) as Map<String, dynamic>;
+        // v2: التوكن متشفر في token_enc. v1 القديم كان token نص مكشوف — بنقراه مرة واحدة
+        // وبنعيد كتابته متشفر أول ما يتحفظ.
+        var token = (j['token'] ?? '').toString();
+        final enc = (j['token_enc'] ?? '').toString();
+        if (enc.isNotEmpty) {
+          token = await SecretBox.open(enc) ?? '';
+        }
         return AppConfig(
           base: (j['base'] ?? 'http://192.168.1.1:8080').toString(),
-          token: (j['token'] ?? '').toString(),
+          token: token,
           remember: j['remember'] != false,
         );
       }
@@ -44,18 +52,24 @@ class AppConfig {
     return AppConfig();
   }
 
-  Future<void> save() async {
+  /// بترجع null لو اتحفظ، أو نص الخطأ لو الحفظ فشل (مش بنبلعه).
+  Future<String?> save() async {
     try {
       final f = _file();
-      // لو "افتحني" مقفول مش بنكتب التوكن على الديسك
-      final savedToken = remember ? token : '';
+      // لو "افتحني" مقفول مش بنكتب التوكن على الديسك خالص.
+      // ولو مفتوح، بيتكتب متشفر بمفتاح الجهاز — مفيش توكن نص مكشوف في الملف.
+      final saved = remember ? await SecretBox.seal(token) : '';
       await f.writeAsString(jsonEncode({
         'base': base,
-        'token': savedToken,
+        'v': 2,
+        'token_enc': saved,
         'remember': remember,
       }));
       await _restrict(f.path);
-    } catch (_) {}
+      return null;
+    } catch (e) {
+      return 'مش قادرين نحفظ الإعدادات في config.json: $e';
+    }
   }
 
   /// الملف فيه توكن، فبنقفل صلاحياته على المالك بس (مش على ويندوز)
@@ -75,6 +89,16 @@ class HotspotApp extends StatefulWidget {
 
 class _HotspotAppState extends State<HotspotApp> {
   AppConfig? _config;
+  final _messenger = GlobalKey<ScaffoldMessengerState>();
+
+  void _showSaveError(String? err) {
+    if (err == null) return;
+    _messenger.currentState?.showSnackBar(SnackBar(
+      content: Text(err),
+      backgroundColor: Colors.red.shade700,
+      duration: const Duration(seconds: 8),
+    ));
+  }
 
   @override
   void initState() {
@@ -91,6 +115,7 @@ class _HotspotAppState extends State<HotspotApp> {
       visualDensity: VisualDensity.compact,
     );
     return MaterialApp(
+      scaffoldMessengerKey: _messenger,
       title: 'مدير كروت الواي فاي',
       debugShowCheckedModeBanner: false,
       theme: theme,
@@ -106,8 +131,9 @@ class _HotspotAppState extends State<HotspotApp> {
               : Shell(
                   config: _config!,
                   onChangeConfig: (c) async {
-                    await c.save();
+                    final err = await c.save();
                     setState(() => _config = c);
+                    _showSaveError(err);
                   },
                 )),
     );
@@ -146,12 +172,19 @@ class _SetupScreenState extends State<SetupScreen> {
       final api = Api(base: _base.text, token: _token.text);
       final p = await api.ping();
       final c = AppConfig(base: _base.text, token: _token.text, remember: true);
-      await c.save();
+      final err = await c.save();
       if (!mounted) return;
       widget.onSaved(c);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('اتصلنا بالجهاز (نسخة ${p.version})')),
       );
+      if (err != null) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(err),
+          backgroundColor: Colors.red.shade700,
+          duration: const Duration(seconds: 8),
+        ));
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() => _error = e.toString());
@@ -222,7 +255,7 @@ class _SetupScreenState extends State<SetupScreen> {
 
 class Shell extends StatefulWidget {
   final AppConfig config;
-  final ValueChanged<AppConfig> onChangeConfig;
+  final Future<void> Function(AppConfig) onChangeConfig;
   const Shell({super.key, required this.config, required this.onChangeConfig});
   @override
   State<Shell> createState() => _ShellState();
@@ -292,10 +325,10 @@ class _ShellState extends State<Shell> {
                   api: _api,
                   toast: _toast,
                   remember: widget.config.remember,
-                  onChangeConfig: (base, token, {bool remember = true}) {
-                    widget.onChangeConfig(
-                        AppConfig(base: base, token: token, remember: remember));
+                  onChangeConfig: (base, token, {bool remember = true}) async {
                     setState(() => _api = Api(base: base, token: token));
+                    await widget.onChangeConfig(
+                        AppConfig(base: base, token: token, remember: remember));
                     _refreshStats();
                   },
                 ),
@@ -1283,7 +1316,6 @@ class _VouchersScreenState extends State<VouchersScreen> {
   final TextEditingController _note = TextEditingController();
   List<ProfileEntry> _profiles = [];
   String? _profileId;
-  int _codeLen = 8;
   bool _busy = false;
   bool _print = true;
   List<String> _lastCodes = [];
@@ -1370,7 +1402,6 @@ class _VouchersScreenState extends State<VouchersScreen> {
         count: count,
         batch: _batch.text.trim(),
         note: _note.text.trim(),
-        codeLen: _codeLen,
       );
       if (!mounted) return;
       setState(() {
@@ -1715,7 +1746,7 @@ class _VouchersScreenState extends State<VouchersScreen> {
 class SettingsScreen extends StatefulWidget {
   final Api api;
   final void Function(String, {bool error}) toast;
-  final void Function(String base, String token, {bool remember}) onChangeConfig;
+  final Future<void> Function(String base, String token, {bool remember}) onChangeConfig;
   final bool remember;
   const SettingsScreen({
     super.key,
@@ -1765,7 +1796,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       final api = Api(base: _base.text, token: _token.text);
       final p = await api.ping();
       widget.toast('تمام، اتصلنا (نسخة ${p.version})');
-      widget.onChangeConfig(_base.text, _token.text, remember: _remember);
+      await widget.onChangeConfig(_base.text, _token.text, remember: _remember);
     } catch (e) {
       widget.toast(e.toString(), error: true);
     } finally {

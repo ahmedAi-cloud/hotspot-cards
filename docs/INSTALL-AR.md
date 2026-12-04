@@ -25,6 +25,8 @@
 | `users_to_router` | `allow tcp port 8080` | `src/main.c:937` | openNDS بيقفل كل حاجة على الراوتر، فلوحة الإدارة مش هتوصل |
 | `custombinauth` | `/etc/hotspotd/binauth.sh` | `src/conf.c:359` | الحدود مش هتتطبق من أول لحظة |
 | `binauth` | `/usr/lib/opennds/binauth_log.sh` | **مهمل في v11**: `src/conf.c:357` بيقول deprecated والكود بيثبته على `DEFAULT_BINAUTH` | في v10 كان لازم يتظبط. بنسيبه متظبط عشان الإصدارات القديمة، ومش بيضر الجديد |
+| `sessiontimeout` | `0` | `src/conf.c:392` (الافتراضي `1440` — `src/conf.h:78`) | الافتراضي بيساوي 86400 ثانية = مدة كارت اليوم، وده بيلغي كتابة المدة اللي بنبعتها (`src/http_microhttpd.c:702`). التفصيل في 7ج |
+| `authidletimeout` | `0` | `src/conf.c:394` (الافتراضي `120` — `src/conf.h:80`) | المشترك الساكت ساعتين كان بيتقطع وعنده رصيد (`src/auth.c:841`). التفصيل في 7ج |
 
 ## 2. سلسلة BinAuth (اللي بتخلي الحدود توصل فعلاً)
 
@@ -96,17 +98,23 @@ openNDS عنده مسارين بياخدوا نفس الرقم بوحدتين م
 
 | المسار | الملف والسطر | الوحدة |
 |---|---|---|
-| `do_binauth` — اللي بيشتغل وقت توثيق العميل من صفحتنا (authdir) | `src/http_microhttpd.c:627` (`seconds = 60 * sessiontimeout`) و`695-712` (`client->session_end = session_start + seconds`) | **ثواني** — الرقم بيتحط زي ما هو |
-| `auth_change_state` — بيقرا القيم من ملف cid بتاع ThemeSpec | `src/auth.c:480` (`sessionseconds_binauth = 60 * q_session`) | **دقايق** — بيضرب في 60 |
+| `do_binauth` — اللي بيشتغل وقت توثيق العميل من صفحتنا (authdir) | `src/http_microhttpd.c:231` (`sscanf(msg, "%d ...")`) و`613` (`seconds = 60 * sessiontimeout` كقيمة افتراضية) و`697-703` (`client->session_end = session_start + seconds`) | **ثواني** — الرقم بيتحط زي ما هو |
+| `auth_change_state` — بياخد القيم من `get_quotas_by_mac` (ملف cid أو لوج) | `src/auth.c:477` (`sessionseconds_binauth = 60 * q_session`) | **دقايق** — بيضرب في 60 |
 
 إحنا مش بنستخدم ThemeSpec: ملفات `ndscids/*` بتتكتب من سكربتات ThemeSpec
 (`libopennds.sh` أوامر `write`/`parse`)، و`binauth_log.sh` بيكتب `binauth_quotas=1`
-في ملف cid **لو لقى ملف cid للجهاز** (سطر 344-355). من غير ThemeSpec مفيش ملف،
-فـ`get_quotas_by_mac` بيرجع `0 0 0 0 0`، والمسار التاني مبيدخلش أصلاً.
+في ملف cid **لو لقى ملف cid للجهاز** (سطر 345-348). من غير ThemeSpec مفيش ملف cid.
 
-**الخلاصة: بنبعت الثواني.** ولو جهاز فيه ملف cid لأي سبب، openNDS هيضرب الرقم في 60
-(يعني وقت أطول)، وده مغطى بضمان من عندنا: الـ poll بيقفل الجلسة عند `LimitSec`
-الحقيقي بتاعها (`store.go` في `ApplyUsage`)، فمستحيل حد ياخد وقت أطول من كارتـه.
+**بس المسار التاني بيدخل من غير ملف cid كمان:** `get_quotas_by_mac` في حالة
+`else` (سطر 2433-2449) بياخد آخر سطر `shutdown_deauth` لنفس الماك من
+`binauthlog.log` (سطر 2435) ويقرا منه `sessiontimeout=` (سطر 2437). يعني أي جهاز
+دخل قبل كده، الرقم اللي بيرجع في `q_session` هو **نفس رقمنا** — والمسار بيضرب في 60.
+اللي بيمنع الأثر ده إن `http_microhttpd.c:702` بيكتب المدة اللي بعتناها بعد النداء،
+وده بيحصل دايمًا لما `sessiontimeout='0'` (7ج). أول دخول لجهاز جديد بيرجع صفر
+(مفيش سطر لوج، و`case` بيرجّعه 0 — سطر 2443).
+
+**الخلاصة: بنبعت الثواني**، و`sessiontimeout='0'` عشان الكتابة تحصل دايمًا، والـ poll
+بتاعنا هو المرجع: بيقفل الجلسة عند `LimitSec` الحقيقي من ساعتنا.
 
 ## 8. عميل موثّق من غير جلسة (السباق)
 
@@ -127,3 +135,57 @@ openNDS عنده مسارين بياخدوا نفس الرقم بوحدتين م
   لأن لوحة الإدارة بتكلم الراوتر على `http://` مش `https://`. الحل الحقيقي:
   شبكة موثوقة، وHTTPS أو VPN لو الإدارة من بره، وDPAPI على ويندوز (لسه مش معمول
   لأن محتاج اختبار على ويندوز حقيقي).
+
+## 7ب. سلسلة النداء بالكامل: إيه اللي بيحصل للرقم اللي بنبعته (v11.2.0)
+
+1. `binauth_log.sh` بيطبع الخمسة أرقام على stdout: `echo "$sessiontimeout $upload_rate $download_rate $upload_quota $download_quota"` — `forward_authentication_service/binauth/binauth_log.sh:340`.
+2. `do_binauth` بيقراهم: `sscanf(msg, "%d %llu %llu %llu %llu", &seconds, ...)` — `src/http_microhttpd.c:231`.
+3. `authenticate_client` بادي بالقيمة الافتراضية `int seconds = 60 * config->sessiontimeout` — `src/http_microhttpd.c:613` — وحاطط `client->session_end = now + seconds` قبل أي نداء — `src/http_microhttpd.c:641-645`. وبعد النداء بيكتب `client->session_end = client->session_start + seconds` — `src/http_microhttpd.c:702-703`. **هنا الرقم اللي بعتناه بيتفسر ثواني** — بشرط إن سطر 702 يتحقق (شرحه في 7ج).
+4. بعدها بينده `auth_client_auth(client->id, "client_auth", custom)` — `src/http_microhttpd.c:689`.
+5. `auth_client_auth` (`src/auth.c:1220`) → `auth_client_auth_nolock` (`src/auth.c:1198`) → `auth_change_state` (`src/auth.c:1211`).
+6. `auth_change_state` بياخد `session_end_explicit` من العميل (`src/auth.c:435`) — وده صفر في مسارنا، لأن اللي بيحطها هو `ndsctl auth` بس (`src/ndsctl_thread.c:629`) — وبعدين بينده BinAuth تاني بنداء `client_auth` (`src/auth.c:438`).
+7. بعد كده بينفذ `libopennds.sh get_quotas_by_mac "<mac>"` (`src/auth.c:448`) ويقرا الخمسة أرقام (`src/auth.c:461`).
+8. `get_quotas_by_mac` بيدور على ملف cid: بيلف على `$mountpoint/ndscids/*` ويلاقي الملف اللي فيه الماك (`forward_authentication_service/libs/libopennds.sh:2403-2425`)، وبيستثني `ndsinfo` و`authmonargs` و`heartbeat` (سطر 2416)، و`preemptive_auth` مجلد مش ملف فبيتخطى.
+9. لو لقى ملف cid وفيه `binauth_quotas=1` بيطبع `sessiontimeout` اللي جواه زي ما هو (سطر 2430-2431). لو ملقاش ملف cid، بيدور على آخر سطر `shutdown_deauth` لنفس الماك في `binauthlog.log` (سطر 2435) ويقرا منه الخمسة (سطر 2437-2441)، وأي قيمة مش رقم بتبقى صفر (سطر 2443-2447). الافتراضي قبل كل ده `0 0 0 0 0` (سطر 2404).
+10. `src/auth.c:477` بيحوّل: `sessionseconds_binauth = q_session > 0 ? 60 * q_session : 0`، وبيستبدل `session_end` بس لو القيمة > 0 و`session_end_explicit == 0` (`src/auth.c:489`).
+
+**الملف ده فيه إيه؟** `binauth_log.sh` هو اللي بيضيف `binauth_quotas=1` و`sessiontimeout=$sessiontimeout` في ملف الـ cid — `binauth_log.sh:345-348` — والقيمة اللي بيكتبها هي **نفس القيمة اللي سكربتنا حطها**، مفيش أي تحويل. ونفس القيمة بتتكتب في سطر اللوج `loginfo` (`binauth_log.sh:309`)، وده اللي `get_quotas_by_mac` بيقراه في حالة الـ `else`. يعني في الحالتين `q_session` = اللي إحنا بعتناه بالظبط.
+
+**هل الملف موجود؟** في تسطيب FAS عادي (زي بتاعنا، من غير ThemeSpec) لأ: الأوامر اللي بتكتب ملفات cid موجودة في `libopennds.sh` (`write` سطر 3026، `parse` سطر 3047) ومفيش أي سكربت جوه الحزمة بينده عليهم (بحث في كل `.sh`/`.php`). الملفات المنتظمة الوحيدة في `ndscids` هي `ndsinfo`/`authmonargs`/`heartbeat`، والاتنين بيستثنوها.
+
+**النتيجة:** الوحدة الفعلية **ثواني** (خطوة 3)، والمسار في خطوة 10 بيضرب في 60 لما `q_session > 0` — وده بيحصل لأي جهاز دخل قبل كده (حالة اللوج) أو لو فيه ملف cid. الفرق إن الكتابة في خطوة 3 بتصحح النتيجة، **إلا** في حالة واحدة: لما رقمنا يساوي `60 × sessiontimeout` بالظبط (`src/http_microhttpd.c:702`). عشان كده `sessiontimeout='0'` في `install.sh` (7ج)، وعشان كده إحنا مش معتمدين على openNDS في المدة أصلاً:
+
+**الـ poll هو المرجع في مدة الجلسة** (`server/reconcile.go`):
+- بيقيس من ساعتنا من لحظة إنشاء الجلسة: `now - sess.Start >= sess.LimitSec` → deauth + قفل الجلسة.
+- وكمان `ApplyUsage` بيرجّع "خلص" لو `LimitSec` عدّى حسب عدّاد openNDS نفسه.
+- الاختبار: `TestPollCutsWhenOpenNDSSessionRunsLong` — openNDS بيقول `session_start = دلوقتي` و`session_end` بعد 30 يوم، والجلسة عندنا بدأت من 70 ثانية بحد 60 → الـ poll بيعمل deauth وبيقفل الجلسة.
+
+الاتجاه الخطر هو إن openNDS يقطع عميل بدري (60 مرة أقصر). ده مش بيحصل وطول ما إحنا بنبعت ثواني: أسوأ حالة إن الجلسة تطول عند openNDS، وإحنا بنقطعها في ميعادها.
+
+## 7ج. `sessiontimeout='0'` و`authidletimeout='0'` — ليه بنحطهم (v11.2.0)
+
+### 7ج-1. `sessiontimeout='0'`: عشان الكتابة اللي بتخلي المدة اللي بنبعتها تتحصل دايمًا
+
+1. `authenticate_client` بيبدأ بـ `int seconds = 60 * config->sessiontimeout` — `src/http_microhttpd.c:613` — وبيحط `client->session_end = now + seconds` قبل أي نداء — `src/http_microhttpd.c:641-645`. يعني لو `sessiontimeout` = 1440، القيمة الافتراضية 86400 ثانية.
+2. الرقم اللي بنبعته هو اللي بيحل محل `seconds` من أول لحظة: `sscanf` على رد BinAuth — `src/http_microhttpd.c:231`. (سطر 695-699 بيعالج حالة الصفر بس: لو `seconds == 0` بيرجع للقيمة الافتراضية.)
+3. **الشرط الخطير:** الكتابة محكومة بـ `if (seconds != (60 * config->sessiontimeout))` — `src/http_microhttpd.c:702`. لو الرقم اللي بعتناه **يساوي بالظبط** `60 × sessiontimeout`، الكتابة بتتخطى، و`session_end` بيفضل القيمة اللي طلعت من النداء.
+4. و`session_end` بعد النداء مش مضمون إنه القيمة الافتراضية: في `auth_change_state` لو فيه ملف cid فيه الماك، `sessionseconds_binauth = 60 * q_session` — `src/auth.c:480` — وبيتحط في `client->session_end` لو `> 0` و`session_end_explicit == 0` — `src/auth.c:489`. (`q_session` هو `sessiontimeout` اللي في الملف، مكتوب بنفس قيمة سكربتنا — `forward_authentication_service/binauth/binauth_log.sh:344-355`.)
+5. يعني الحالة اللي بتضرب: كارت مدته 1440 دقيقة (86400 ثانية) + `sessiontimeout` على الافتراضي 1440 + `q_session > 0` — وده بيحصل لو فيه ملف cid، **أو** لأي جهاز دخل قبل كده لأن `get_quotas_by_mac` بيقرا `sessiontimeout=` من آخر سطر `shutdown_deauth` في اللوج (`libopennds.sh:2433-2449`). النتيجة: الجلسة تبقى 60 × 86400 = 60 يوم، والكتابة اللي كانت هتصححها متتخطية.
+6. **الحل:** `sessiontimeout='0'` → `60 × 0 = 0`، والرقم اللي بنبعته عمره ما يساوي صفر (كل كارت له مدة، والحد الأدنى دقيقة = 60)، فالشرط في سطر 702 يتحقق دايمًا و`session_end` بيبقى `session_start + اللي بعتناه`. كمان لو حصل `seconds == 0` لأي سبب، بيبقى صفر = مفيش قطع من openNDS، والـ poll بتاعنا هو اللي بيقطع.
+7. في `install.sh`: `set opennds.@opennds[0].sessiontimeout='0'` جوه بلوك الإعدادات (القسم 5).
+
+**اسم الخيار في UCI من غير شرطة سفلية:** `sessiontimeout` — `src/conf.c:392` بيقرا `set_option_str("sessiontimeout", ...)`. أي اسم تاني (`session_timeout`) بيتكتب في `/etc/config/opennds` ومحدش بيقراه، والبرنامج بيفضل على الافتراضي من غير أي رسالة.
+
+### 7ج-2. `authidletimeout='0'`: عشان المشترك ميتقطعش وهو قاعد ساكت
+
+1. الافتراضي `120` دقيقة — `src/conf.h:80` — وبيتقرا في `src/conf.c:394`.
+2. الحلقة بتقارن آخر نشاط: `if (auth_idle_timeout_secs > 0 && conn_state == FW_MARK_AUTHENTICATED && (last_updated + auth_idle_timeout_secs) <= now)` — `src/auth.c:841-843` — وبعدها `auth_change_state(..., FW_MARK_PREAUTHENTICATED, "idle_deauth", NULL)` — `src/auth.c:852`.
+3. يعني مشترك عنده كارت يوم قعد ساعتين من غير ما يفتح حاجة (تليفون نايم، لابتوب مقفول) بيتشال من الجدول. الـ poll بعد كده بيقفل جلسته عندنا (`MarkMissing` بعد 3 دورات في `server/reconcile.go`)، فبيرجع يلاقي نفسه محتاج يدخل تاني — والوقت اللي فاضل بيضيع عليه.
+4. **الحل:** `authidletimeout='0'` → الشرط `> 0` في سطر 841 مبيتحققش، فالقطع بالخمول بيتلغي. اللي بيقطع بقى: حد المدة، حد الداتا، أو قطع يدوي من اللوحة.
+5. `preauthidletimeout` (قبل الدخول) سايبينه على الافتراضي `30` — `src/conf.h:79`، الشرط في `src/auth.c:737`. لو حطيناه صفر، الأجهزة اللي بتوصل الصفحة ومبتسجلش هتفضل في جدول openNDS للأبد.
+
+### 7ج-3. الاختبارات
+
+- `server/install_sh_test.go` — `TestInstallShDisablesOpenNDSTimeouts`: `install.sh` فيه السطرين، ومش بيلمس `preauthidletimeout`. و`TestOpenNDSOptionNames`: مفيش أسماء خيارات بأسماء غلط (`auth_idle_timeout` وأمثالها).
+- `server/reconcile_test.go` — `TestDayCardSecondsNotMinutes`: كارت 1440 دقيقة → `LimitSec = 86400`، والسكربت بيطلع `86400` في أول الخمسة (ثواني مش دقايق)، والـ poll بيسيبه شغال بعد 23 ساعة وبيقطعه عند 24 ساعة بالظبط.
+- `TestPollCutsWhenOpenNDSSessionRunsLong`: openNDS بيقول `session_end` بعد 30 يوم، والـ poll بيقطع عند حد الكارت الحقيقي.

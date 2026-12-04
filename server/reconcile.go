@@ -25,6 +25,12 @@ func (s *Server) reconcile(clients map[string]ndsClient, now int64, deauth func(
 		// ApplyUsage بيخصم الفرق عن آخر Snapshot محفوظ في الجلسة نفسها،
 		// فإعادة تشغيل الخدمة مش بتعيد حساب الجلسة من الأول.
 		code, exhausted := s.store.ApplyUsage(sess.ID, secs, bytes, now)
+		// إحنا المرجع في مدة الجلسة: بنقيس من ساعتنا من لحظة إنشاء الجلسة،
+		// مش من openNDS. لو openNDS فاهم القيمة دقايق (فبيطول الجلسة 60 مرة)
+		// إحنا بنقطع في حد الكارت الحقيقي.
+		if sess.LimitSec > 0 && sess.Start > 0 && now-sess.Start >= sess.LimitSec {
+			exhausted = true
+		}
 		if exhausted {
 			log.Printf("الكارت %s خلص — قطع %s", code, macU)
 			if err := deauth(macU); err != nil {

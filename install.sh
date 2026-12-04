@@ -157,6 +157,15 @@ INITEOF
 GW_IF="$(uci -q get network.lan.device || uci -q get network.lan.ifname || echo br-lan)"
 say "واجهة الشبكة الداخلية: $GW_IF"
 
+# sessiontimeout='0': openNDS بيقارن الرقم اللي إحنا بنبعته بـ 60 × sessiontimeout،
+# ولو القيمتين متساويين بيسيب قيمة session_end اللي طلعت من النداء — وممكن تكون
+# مضروبة في 60 لو فيه ملف cid فيه الماك (src/auth.c:480-489) — بدل ما يكتب اللي
+# إحنا بعتاه (src/http_microhttpd.c:697-704). الافتراضي 1440 دقيقة = 86400 ثانية،
+# وده بالظبط مدة كارت اليوم، فالكارت ده كان ممكن يطول 60 مرة. صفر بيخلي
+# المقارنة مستحيلة فالكتابة بتحصل دايمًا.
+# authidletimeout='0': الافتراضي 120 دقيقة، يعني مشترك قاعد ساكت ساعتين بيتقطع
+# وعنده رصيد لسه (src/auth.c:841، idle_deauth). صفر بيلغي القطع بالخمول.
+# preauthidletimeout (30 دقيقة قبل الدخول) سايبينه زي ما هو.
 uci -q batch <<EOF
 set opennds.@opennds[0].enabled='1'
 set opennds.@opennds[0].gatewayinterface='$GW_IF'
@@ -170,6 +179,8 @@ set opennds.@opennds[0].allow_preemptive_authentication='1'
 set opennds.@opennds[0].login_option_enabled='0'
 set opennds.@opennds[0].authdir='opennds_auth'
 set opennds.@opennds[0].gatewayfqdn='disable'
+set opennds.@opennds[0].sessiontimeout='0'
+set opennds.@opennds[0].authidletimeout='0'
 commit opennds
 EOF
 

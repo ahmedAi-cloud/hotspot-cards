@@ -154,6 +154,7 @@ func (s *Server) routesAPI(m *http.ServeMux) {
 	m.HandleFunc("GET /api/cards/{code}", guard(s.handleCardGet))
 	m.HandleFunc("POST /api/cards/{code}/disable", guard(s.handleCardDisable(true)))
 	m.HandleFunc("POST /api/cards/{code}/enable", guard(s.handleCardDisable(false)))
+	m.HandleFunc("POST /api/cards/{code}/renew", guard(s.handleCardRenew))
 	m.HandleFunc("DELETE /api/cards/{code}", guard(s.handleCardDelete))
 
 	m.HandleFunc("GET /api/cards/batch/{batch}", guard(s.handleCardsByBatch))
@@ -326,6 +327,18 @@ func (s *Server) handleCardDisable(disabled bool) http.HandlerFunc {
 		}
 		writeJSON(w, 200, map[string]any{"ok": true})
 	}
+}
+
+func (s *Server) handleCardRenew(w http.ResponseWriter, r *http.Request) {
+	c, err := s.store.RenewCard(r.PathValue("code"), time.Now().Unix())
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	if mac := r.URL.Query().Get("mac"); mac != "" {
+		_ = s.nds.Deauth(mac)
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "card": c})
 }
 
 func (s *Server) handleCardDelete(w http.ResponseWriter, r *http.Request) {

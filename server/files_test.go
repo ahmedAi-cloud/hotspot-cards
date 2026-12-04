@@ -320,3 +320,33 @@ func TestAuthRateLimitAndExecLock(t *testing.T) {
 		t.Fatalf("الطرفية المقفولة لازم ترفض، طلع %d", code)
 	}
 }
+
+func TestRenewCard(t *testing.T) {
+	srv := testServer(t)
+	m := apiMux(t, srv)
+	p := srv.store.Profiles()[0]
+	codes, _ := srv.store.GenerateCards(p.ID, 1, "rn", "")
+	code := codes[0]
+	if _, err := srv.store.LoginCard(code, "AA:BB:CC:00:11:22", "10.0.0.30", time.Now().Unix()); err != nil {
+		t.Fatalf("login: %v", err)
+	}
+	srv.store.mu.Lock()
+	srv.store.db.Cards[code].UsedBytes = 900 * 1024 * 1024
+	srv.store.mu.Unlock()
+
+	st, out := call(t, m, "POST", "/api/cards/"+code+"/renew", nil, "t")
+	if st != 200 {
+		t.Fatalf("التجديد فشل: %d %v", st, out)
+	}
+	c, _ := srv.store.Card(code)
+	if c.UsedBytes != 0 || c.UsedSec != 0 || c.FirstUsed == 0 || c.Disabled {
+		t.Fatalf("الكارت مش متجدد صح: %+v", c)
+	}
+	// الجلسة القديمة اتقفلت، فالدخول بجهاز جديد بيشتغل من غير مشاكل
+	if _, ok := srv.store.ActiveSessionByMAC("AA:BB:CC:00:11:22"); ok {
+		t.Fatal("الجلسة القديمة لسه شغالة بعد التجديد")
+	}
+	if st, _ := call(t, m, "POST", "/api/cards/99999999/renew", nil, "t"); st != 400 {
+		t.Fatal("تجديد كارت مش موجود لازم يرفض")
+	}
+}

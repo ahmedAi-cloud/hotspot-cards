@@ -800,6 +800,30 @@ class _CardsScreenState extends State<CardsScreen> {
     }
   }
 
+  Future<void> _renew(CardItem c) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('تجديد ${c.code}'),
+        content: Text(
+            'هيتصفّر استهلاك الكارت (${humanBytes(c.usedBytes)}) وتبدأ مدة الصلاحية من دلوقتي، ولو الجهاز متصل هيتقطع ويحتاج يدخل تاني.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('جدّد')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await widget.api.renewCard(c.code);
+      widget.toast('اتجدد ${c.code}');
+      widget.onChanged();
+      await _load();
+    } catch (e) {
+      widget.toast('التجديد فشل: $e', error: true);
+    }
+  }
+
   Future<void> _toggle(CardItem c) async {
     try {
       final disable = c.status != 'disabled';
@@ -1009,6 +1033,11 @@ class _CardsScreenState extends State<CardsScreen> {
                                           overflow: TextOverflow.ellipsis,
                                           style: const TextStyle(
                                               fontSize: 12, color: Colors.black45)),
+                                    ),
+                                    TextButton(
+                                      onPressed: () => _renew(c),
+                                      child: const Text('تجديد',
+                                          style: TextStyle(fontSize: 12.5)),
                                     ),
                                     TextButton(
                                       onPressed: () => _toggle(c),

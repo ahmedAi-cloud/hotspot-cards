@@ -186,6 +186,10 @@ class Api {
 
   Future<void> deleteCard(String code) => _send('DELETE', '/api/cards/$code');
 
+  /// تجديد كارت: استهلاك صفر وصلاحية من دلوقتي
+  Future<void> renewCard(String code, {String mac = ''}) => _send(
+      'POST', '/api/cards/$code/renew${mac.isEmpty ? '' : '?mac=${Uri.encodeComponent(mac)}'}');
+
   Future<List<ActiveItem>> active() async {
     final d = await _send('GET', '/api/active');
     final list = (d['active'] as List?) ?? [];

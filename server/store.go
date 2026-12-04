@@ -518,6 +518,31 @@ func (s *Store) ImportCards(profileID string, codes []string, note string) (adde
 	return added, skipped, s.saveLocked()
 }
 
+// RenewCard: بيفتح الكارت من جديد — استهلاك صفر وصلاحية من دلوقتي.
+func (s *Store) RenewCard(code string, now int64) (*Card, error) {
+	code = normalizeCode(code)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, ok := s.db.Cards[code]
+	if !ok {
+		return nil, errors.New("الكارت مش موجود")
+	}
+	for _, sess := range s.db.Sessions {
+		if sess.Code == code && sess.Active {
+			sess.Active = false
+			sess.Ended = now
+		}
+	}
+	c.UsedSec = 0
+	c.UsedBytes = 0
+	c.FirstUsed = now
+	c.Disabled = false
+	s.dirty = true
+	_ = s.saveLocked()
+	cp := *c
+	return &cp, nil
+}
+
 func (s *Store) SetCardDisabled(code string, disabled bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

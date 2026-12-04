@@ -117,6 +117,10 @@ func (s *Server) routesAPI(m *http.ServeMux) {
 	m.HandleFunc("GET /api/settings", guard(s.handleSettingsGet))
 	m.HandleFunc("PUT /api/settings", guard(s.handleSettingsSave))
 	m.HandleFunc("GET /api/backup", guard(s.handleBackup))
+	s.routesFiles(m)
+	m.HandleFunc("GET /api/system", guard(s.handleSystem))
+	m.HandleFunc("POST /api/cards/disable-expired", guard(s.handleDisableExpired))
+	m.HandleFunc("POST /api/restore", guard(s.handleRestore))
 }
 
 func (s *Server) handlePing(w http.ResponseWriter, r *http.Request) {
@@ -327,6 +331,9 @@ func (s *Server) handleSettingsSave(w http.ResponseWriter, r *http.Request) {
 	if st.CardTemplate < 1 || st.CardTemplate > 3 {
 		st.CardTemplate = 3
 	}
+	// تصميم البوابة بيتغير من /api/portal بس — حفظ الإعدادات مش بيمسحه
+	cur := s.store.Settings()
+	st.PortalLogin, st.PortalStatus, st.PortalPrices = cur.PortalLogin, cur.PortalStatus, cur.PortalPrices
 	if err := s.store.SetSettings(st); err != nil {
 		writeErr(w, 500, err.Error())
 		return

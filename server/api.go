@@ -118,27 +118,32 @@ func (s *Server) clearAuthFail(ip string) {
 	delete(s.authFails, ip)
 }
 
+// authGuard: الحاجز الوحيد لكل مسار محمي (API + الملفات + الطرفية + البوابة).
+// قبل كده كان في نسختين: نسخة الـAPI فيها عدّاد المحاولات ونسخة الملفات لأ،
+// فـ IP محظور كان لسه بياخد 401 على /api/exec و/api/files ويجرّب بلا حدود.
+func (s *Server) authGuard(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		ip := remoteHost(r.RemoteAddr)
+		if s.authBlocked(ip) {
+			writeErr(w, 429, "محاولات كلمة سر كتير غلط — استنى 5 دقايق")
+			return
+		}
+		if !s.authOK(r) {
+			s.noteAuthFail(ip)
+			writeErr(w, 401, "كلمة السر غلط")
+			return
+		}
+		s.clearAuthFail(ip)
+		h(w, r)
+	}
+}
+
 func (s *Server) routesAPI(m *http.ServeMux) {
+	guard := s.authGuard
+
 	m.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"ok": true, "version": s.version})
 	})
-
-	guard := func(h http.HandlerFunc) http.HandlerFunc {
-		return func(w http.ResponseWriter, r *http.Request) {
-			ip := remoteHost(r.RemoteAddr)
-			if s.authBlocked(ip) {
-				writeErr(w, 429, "محاولات كلمة سر كتير غلط — استنى 5 دقايق")
-				return
-			}
-			if !s.authOK(r) {
-				s.noteAuthFail(ip)
-				writeErr(w, 401, "كلمة السر غلط")
-				return
-			}
-			s.clearAuthFail(ip)
-			h(w, r)
-		}
-	}
 
 	m.HandleFunc("GET /api/ping", guard(s.handlePing))
 	m.HandleFunc("GET /api/stats", guard(s.handleStats))

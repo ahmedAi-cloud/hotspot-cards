@@ -43,19 +43,12 @@ class _TerminalScreenState extends State<TerminalScreen> {
     super.dispose();
   }
 
-  /// أوامر بتغيّر الراوتر (حذف، إعادة تشغيل، حزم، إعدادات، إيقاف خدمات)
-  static final RegExp _risky = RegExp(
-      r'(^|\s|;|&&|\|)(rm|reboot|halt|poweroff|kill|killall|opkg|apk|uci\s+(set|delete|commit|add_list|del_list)|mtd|sysupgrade|firstboot)(\s|$)'
-      r'|/etc/init\.d/\S+\s+(stop|disable|restart)'
-      r'|>\s*/etc/',
-      caseSensitive: false);
-
   Future<bool> _confirm(String cmd) async {
-    if (!_risky.hasMatch(cmd)) return true;
+    if (!riskyCommand(cmd)) return true;
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('الأمر ده بيغيّر الراوتر'),
+        title: const Text('تحذير: الأمر ده ممكن يغيّر الراوتر'),
         content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -64,7 +57,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
               const SizedBox(height: 4),
               Text(cmd, style: const TextStyle(fontFamily: 'Consolas', fontSize: 13)),
               const SizedBox(height: 10),
-              const Text('لو ده مش قصدك اضغط إلغاء.', style: TextStyle(fontSize: 12.5)),
+              const Text('ده تنبيه مش حماية — راجع الأمر كويس قبل ما تكمل.', style: TextStyle(fontSize: 12.5)),
             ]),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
@@ -217,4 +210,32 @@ class _TerminalScreenState extends State<TerminalScreen> {
       ]),
     );
   }
+}
+
+/// تنبيه (مش حماية): الأوامر اللي ممكن تغيّر الراوتر أو تكتب على /etc.
+/// الفحص هنا في التطبيق، وأي حد عنده كلمة السر يقدر يعدّيه بسهولة — دوره إنه
+/// يلفت النظر قبل أمر خطير، مش إنه يمنع.
+final RegExp _risky = RegExp(
+    r'/etc(/|\s|$)|/sbin(/|\s|$)'
+    r'|(^|\s|;|&&|\||&|\(|\$\()(rm|rmdir|mv|cp|dd|tee|ln|truncate|reboot|halt|poweroff|kill|killall|pkill|opkg|apk|uci|mtd|sysupgrade|firstboot|mount|umount|chmod|chown|sed\s+-i|nft|iptables)([\s)]|$)'
+    r'|/etc/init\.d/\S+\s+(stop|disable|restart|enable)'
+    r'|>\s*/etc',
+    caseSensitive: false);
+
+/// أوامر قراءة بس — مش محتاجة تنبيه لو مفيش كتابة ولا استبدال أوامر جواها
+final RegExp _readOnly = RegExp(
+    r'^\s*(cat|less|more|head|tail|grep|ls|logread|df|free|ps|top|ifconfig|ip\s+(a|addr|route)|ndsctl\s+(status|list|json)|uci\s+show)\b');
+
+/// الأفعال اللي بتكتب (لو ظهرت في أمر قراءة بننبّه برضه)
+final RegExp _writeVerb = RegExp(
+    r'(^|\s|;|&&|\||\$\()(rm|mv|cp|dd|tee|ln|truncate|sed\s+-i|uci|chmod|chown)(\s|$)',
+    caseSensitive: false);
+
+bool riskyCommand(String cmd) {
+  if (!_risky.hasMatch(cmd)) return false;
+  final readsOnly = _readOnly.hasMatch(cmd) &&
+      !_writeVerb.hasMatch(cmd) &&
+      !cmd.contains('>') &&
+      !cmd.contains(r'$(');
+  return !readsOnly;
 }

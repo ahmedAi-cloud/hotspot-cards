@@ -41,21 +41,42 @@ command -v sha256sum >/dev/null 2>&1 || die "مفيش أداة sha256sum على 
 # نسخة من /etc/config. أي فشل بعد كده بيطبع أمر الرجوع بالظبط.
 BK_DIR="/root/hotspot-backups"
 BK_TAR=""
+BK_CLEAN="$BK_DIR/etc-config-clean.tar.gz"
+
+# رجوع آمن: بنتأكد إن الملف سليم (tar tzf) وبنفك في مجلد مؤقت الأول وبعدين
+# ننقل. قبل كده كان tar xzf على / مباشرة: ملف تالف أو ناقص كان بيخلّي
+# /etc/config نص-مكتوب، يعني راوتر من غير شبكة.
 restore_config() {
-	[ -n "$BK_TAR" ] && [ -f "$BK_TAR" ] || die "مفيش نسخة احتياطية أعملها رجوع"
-	say "برجّع /etc/config من: $BK_TAR"
-	tar xzf "$BK_TAR" -C / || die "فك النسخة فشل"
+	_tar="$1"
+	[ -n "$_tar" ] && [ -f "$_tar" ] || die "مفيش نسخة احتياطية أعملها رجوع"
+	tar tzf "$_tar" >/dev/null 2>&1 || die "النسخة $_tar تالفة (tar tzf فشل) — مالمستش /etc/config"
+	_tmp="$BK_DIR/.restore.$$"
+	rm -rf "$_tmp"
+	mkdir -p "$_tmp" || die "مش قادر أعمل مجلد مؤقت في $BK_DIR"
+	tar xzf "$_tar" -C "$_tmp" || { rm -rf "$_tmp"; die "فك النسخة فشل"; }
+	[ -d "$_tmp/etc/config" ] || { rm -rf "$_tmp"; die "النسخة مافيهاش etc/config"; }
+	say "برجّع /etc/config من: $_tar"
+	# الخدمتين بيتقفلوا الأول: hotspotd بيكتب في /etc/config/opennds، وأثناء
+	# الفك ممكن يقرا نص ملف.
+	/etc/init.d/opennds stop >/dev/null 2>&1 || true
+	/etc/init.d/hotspotd stop >/dev/null 2>&1 || true
+	cp -f "$_tmp"/etc/config/* /etc/config/ || { rm -rf "$_tmp"; die "نسخ الملفات على /etc/config فشل"; }
+	rm -rf "$_tmp"
 	/etc/init.d/network reload >/dev/null 2>&1 || true
 	/etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
-	say "الإعدادات رجعت زي ما كانت."
+	say "الإعدادات رجعت زي ما كانت. (opennds وhotspotd واقفين دلوقتي — شغّلهم لو محتاجهم)"
 }
 
 # install.sh --restore-config: رجوع سريع من غير تسطيب
 case "$1" in
 	--restore-config)
-		[ -f "$BK_DIR/last.txt" ] || die "مفيش نسخة سابقة في $BK_DIR"
-		BK_TAR="$(cat "$BK_DIR/last.txt")"
-		restore_config
+		if [ -f "$BK_DIR/last.txt" ]; then
+			restore_config "$(cat "$BK_DIR/last.txt")"
+		elif [ -f "$BK_CLEAN" ]; then
+			restore_config "$BK_CLEAN"
+		else
+			die "مفيش نسخة سابقة في $BK_DIR"
+		fi
 		exit 0
 		;;
 esac
@@ -74,8 +95,40 @@ command -v apk >/dev/null 2>&1 || command -v opkg >/dev/null 2>&1 || die "مفي
 mkdir -p "$BK_DIR" || die "مش قادر أعمل $BK_DIR"
 BK_TAR="$BK_DIR/etc-config-$(date +%Y%m%d-%H%M%S).tar.gz"
 if tar czf "$BK_TAR" /etc/config 2>/dev/null; then
+	# أول نسخة نضيفة بتتحفظ باسم ثابت ومابيتكتبش عليها تاني: لو السكربت اتشغّل
+	# كذا مرة والإعدادات اتغيّرت في النص، النسخة الأصلية تفضل موجودة.
+	[ -f "$BK_CLEAN" ] || cp -f "$BK_TAR" "$BK_CLEAN" 2>/dev/null || true
 	printf '%s\n' "$BK_TAR" > "$BK_DIR/last.txt"
-	say "نسخة من /etc/config: $BK_TAR (للرجوع: sh install.sh --restore-config)"
+	# السكربت نفسه بيتنسخ في مجلد النسخ: الرجوع محتاج install.sh، والأصلي ممكن
+	# يكون في /tmp (متمسوح بعد reboot) أو كان بيتقرا من stdin.
+	if [ -f "$0" ] && [ "$0" != "sh" ] && [ "$0" != "-sh" ]; then
+		cp -f "$0" "$BK_DIR/install.sh" 2>/dev/null || true
+	fi
+	# وملف رجوع مستقل، بيشتغل لوحده من غير install.sh خالص
+	cat > "$BK_DIR/restore.sh" <<'EOS'
+#!/bin/sh
+# رجوع لإعدادات الراوتر من آخر نسخة (مستقل: مش محتاج install.sh)
+set -e
+D=/root/hotspot-backups
+T=""
+[ -f "$D/last.txt" ] && T="$(cat "$D/last.txt")"
+[ -n "$T" ] && [ -f "$T" ] || T="$D/etc-config-clean.tar.gz"
+[ -f "$T" ] || { echo "مفيش نسخة في $D"; exit 1; }
+tar tzf "$T" >/dev/null 2>&1 || { echo "النسخة تالفة: $T"; exit 1; }
+TMP="$D/.restore.$$"
+rm -rf "$TMP"; mkdir -p "$TMP"
+tar xzf "$T" -C "$TMP"
+[ -d "$TMP/etc/config" ] || { rm -rf "$TMP"; echo "النسخة مافيهاش etc/config"; exit 1; }
+/etc/init.d/opennds stop 2>/dev/null || true
+/etc/init.d/hotspotd stop 2>/dev/null || true
+cp -f "$TMP"/etc/config/* /etc/config/
+rm -rf "$TMP"
+/etc/init.d/network reload 2>/dev/null || true
+/etc/init.d/dnsmasq restart 2>/dev/null || true
+echo "الإعدادات رجعت من $T"
+EOS
+	chmod +x "$BK_DIR/restore.sh" 2>/dev/null || true
+	say "نسخة من /etc/config: $BK_TAR (للرجوع: sh install.sh --restore-config أو sh $BK_DIR/restore.sh)"
 else
 	warn "معرفتش آخد نسخة من /etc/config — أكمل بس من غير شبكة أمان للإعدادات"
 	BK_TAR=""
@@ -197,11 +250,12 @@ say "openNDS موجود: $NDSCTL_BIN"
 # و"Dnsmasq reload failed" — وساعتها العملاء بيفضلوا Preauthenticated وبياخدوا
 # إنترنت كامل. فبنستبدله بـ dnsmasq-full.
 dnsmasq_has_nftset() {
-	if command -v dnsmasq >/dev/null 2>&1; then
-		dnsmasq --version 2>/dev/null | grep -qi "nftset"
-		return $?
-	fi
-	return 1
+	# فحص الملف نفسه: command -v بيقرا من hash cache بتاع الـshell، وممكن يقول
+	# "موجود" لملف اتشال أو اتستبدل في نفس التشغيل.
+	_d="/usr/sbin/dnsmasq"
+	[ -x "$_d" ] || _d="$(command -v dnsmasq 2>/dev/null || true)"
+	[ -n "$_d" ] && [ -x "$_d" ] || return 1
+	"$_d" --version 2>/dev/null | grep -qi "nftset"
 }
 dnsmasq_full_installed() {
 	if command -v apk >/dev/null 2>&1; then

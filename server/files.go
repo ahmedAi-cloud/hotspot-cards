@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -46,15 +47,7 @@ func writeBlockedPath(p string) bool {
 }
 
 func (s *Server) routesFiles(m *http.ServeMux) {
-	guard := func(h http.HandlerFunc) http.HandlerFunc {
-		return func(w http.ResponseWriter, r *http.Request) {
-			if !s.authOK(r) {
-				writeErr(w, 401, "كلمة السر غلط")
-				return
-			}
-			h(w, r)
-		}
-	}
+	guard := s.authGuard
 	m.HandleFunc("GET /api/files", guard(s.handleFileList))
 	m.HandleFunc("GET /api/files/download", guard(s.handleFileDownload))
 	m.HandleFunc("POST /api/files/upload", guard(s.handleFileUpload))
@@ -331,6 +324,21 @@ func (s *Server) handleExec(w http.ResponseWriter, r *http.Request) {
 	buf := &limitWriter{max: maxExecOut}
 	c.Stdout = buf
 	c.Stderr = buf
+	// مجموعة عمليات مستقلة + قتل المجموعة كلها عند انتهاء الوقت: من غير كده
+	// CommandContext بيقتل الـsh بس، والأمر اللي جواه (sleep 30) بيفضل ماسك
+	// الأنبوب، وRun() يستنى لحد ما يقفل — فالتايم أوت ما بيحصلش خالص.
+	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	c.Cancel = func() error {
+		if c.Process == nil {
+			return nil
+		}
+		if err := syscall.Kill(-c.Process.Pid, syscall.SIGKILL); err != nil {
+			return c.Process.Kill()
+		}
+		return nil
+	}
+	// شبكة أمان: لو حاجة لسه ماسكة الأنبوب، Wait يرجّع بعد ثانيتين بدل ما يعلّق.
+	c.WaitDelay = 2 * time.Second
 	err := c.Run()
 	out := buf.buf.Bytes()
 	truncated := buf.truncated

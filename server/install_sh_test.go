@@ -246,6 +246,14 @@ func TestInstallShPreflightAndBackup(t *testing.T) {
 		"df -k /",
 		"محتاجين 20 ميجا",
 		"for _cmd in uci nft tar; do",
+		// أول نسخة نضيفة باسم ثابت + tar tzf قبل الفك + فك في مجلد مؤقت
+		`BK_CLEAN="$BK_DIR/etc-config-clean.tar.gz"`,
+		`[ -f "$BK_CLEAN" ] || cp -f "$BK_TAR" "$BK_CLEAN"`,
+		`tar tzf "$_tar"`,
+		`_tmp="$BK_DIR/.restore.$$"`,
+		"restore.sh",
+		// dnsmasq: فحص الملف مش command -v (hash cache بيكدب)
+		`_d="/usr/sbin/dnsmasq"`,
 	} {
 		if !strings.Contains(sh, want) {
 			t.Fatalf("install.sh ناقص: %q", want)

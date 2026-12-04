@@ -18,13 +18,24 @@ type salesDay struct {
 	UsedMB    int64   `json:"used_mb"`
 }
 
-// parseDay: يقبل YYYY-MM-DD ويرجّع بداية اليوم بالتوقيت المحلي للراوتر.
+// bizLoc: يوم المبيعات بيتحسب بتوقيت القاهرة مش بتوقيت الراوتر (الراوتر UTC
+// افتراضيًا، فكان يوم البيع بيتزحزح ساعتين ويدخل في يوم تاني).
+func bizLoc() *time.Location {
+	if l, err := time.LoadLocation("Africa/Cairo"); err == nil {
+		return l
+	}
+	// لو قاعدة المناطق مش موجودة على الراوتر: توقيت القاهرة الصيفي/الشتوي
+	// ثابت على +2 معظم السنة، وده أحسن من UTC.
+	return time.FixedZone("EET", 2*60*60)
+}
+
+// parseDay: يقبل YYYY-MM-DD ويرجّع بداية اليوم بتوقيت القاهرة.
 func parseDay(raw string, def time.Time) time.Time {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
 		return def
 	}
-	if t, err := time.ParseInLocation("2006-01-02", raw, time.Local); err == nil {
+	if t, err := time.ParseInLocation("2006-01-02", raw, bizLoc()); err == nil {
 		return t
 	}
 	return def
@@ -44,7 +55,7 @@ func (s *Server) salesReport(from, to time.Time) ([]salesDay, salesDay) {
 		if c.FirstUsed <= 0 {
 			continue
 		}
-		t := time.Unix(c.FirstUsed, 0).In(time.Local)
+		t := time.Unix(c.FirstUsed, 0).In(bizLoc())
 		if t.Before(from) || !t.Before(to) {
 			continue
 		}
@@ -73,7 +84,7 @@ func (s *Server) salesReport(from, to time.Time) ([]salesDay, salesDay) {
 
 func (s *Server) handleSalesReport(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	now := time.Now().In(time.Local)
+	now := time.Now().In(bizLoc())
 	from := parseDay(q.Get("from"), now.AddDate(0, 0, -30))
 	to := parseDay(q.Get("to"), now)
 	if !to.After(from) {

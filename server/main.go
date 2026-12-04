@@ -13,6 +13,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	_ "time/tzdata" // قاعدة مناطق الوقت جوّه البرنامج: الراوتر مابيبهاش
 )
 
 var version = "1.0.0"

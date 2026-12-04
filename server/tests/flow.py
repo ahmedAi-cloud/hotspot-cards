@@ -326,6 +326,12 @@ def main():
         check("exec runs a command", st == 200 and "مرحبا" in r.get("output", "") and r.get("code") == 0, r)
         st, r = api("/api/exec", "POST", {"cmd": "exit 7"})
         check("exec returns exit code", st == 200 and r.get("code") == 7, r)
+        # التايم أوت لازم يقتل الأمر فعلًا (كان sleep 30 بيرجع بعد 30 ثانية)
+        t0 = time.time()
+        st, r = api("/api/exec", "POST", {"cmd": "sleep 30", "timeout_sec": 2})
+        el = time.time() - t0
+        check("exec timeout kills the command", st == 200 and el < 8 and r.get("code") == 124,
+              {"secs": round(el, 1), "code": r.get("code")})
         fdir = "/tmp/stub/files"
         os.makedirs(fdir, exist_ok=True)
         with open(os.path.join(fdir, "hello.txt"), "w") as f:

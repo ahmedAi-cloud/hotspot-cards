@@ -109,16 +109,35 @@ func TestInstallShRequiresDNSMasqFull(t *testing.T) {
 	if !strings.Contains(sh, "apk update") || !strings.Contains(sh, "opkg update") {
 		t.Fatal("install.sh مش بيعمل update للفهرس قبل تسطيب dnsmasq-full")
 	}
-	// ممنوع إزالة dnsmasq قبل ما نلاقي بديل: لو التسطيب فشل بعد الإزالة،
-	// الراوتر بيقعد من غير DHCP/DNS والشبكة كلها بتقع
+	// dnsmasq-full و dnsmasq بيتعارضوا، فالمسار الحقيقي: تنزيل الباكدج الأول،
+	// بعدين إزالة، بعدين إضافة — ولو الرجوع فشل السكربت بيموت بدل ما يكمل بشبكة مقطوعة
 	for _, want := range []string{
-		"apk add dnsmasq-full >/dev/null 2>&1 || _pkg_try=1", // المحاولة الأولى من غير إزالة
-		"apk del dnsmasq",                         // خطة تانية لو الاستبدال المباشر فشل
-		"apk add dnsmasq >/dev/null 2>&1 || true", // رجوع dnsmasq العادي لو فشل كل حاجة
+		"apk fetch -o /tmp/dnsfix dnsmasq-full", // تنزيل قبل أي إزالة
+		"apk del dnsmasq",
+		"apk add dnsmasq-full >/dev/null 2>&1 || _pkg_try=1",
+		"opkg download dnsmasq-full -d /tmp/dnsfix",
+		"command -v dnsmasq >/dev/null 2>&1 || die", // مفيش dnsmasq = وقوف برسالة واضحة
 	} {
 		if !strings.Contains(sh, want) {
 			t.Fatalf("install.sh ناقص: %q", want)
 		}
+	}
+	// الترتيب: التنزيل قبل الإزالة
+	if strings.Index(sh, "apk fetch -o /tmp/dnsfix dnsmasq") > strings.Index(sh, "apk del dnsmasq") {
+		t.Fatal("install.sh بيعمل إزالة dnsmasq قبل ما ينزّل الباكدج")
+	}
+	// fail_gateway لازم يعمل disable مش stop بس
+	for _, want := range []string{
+		"/etc/init.d/opennds disable",
+		"/etc/init.d/hotspotd disable",
+	} {
+		if !strings.Contains(sh, want) {
+			t.Fatalf("fail_gateway ناقص: %q", want)
+		}
+	}
+	// فشل walledgarden لازم يمر على fail_gateway
+	if strings.Contains(sh, `die "openNDS فشل في إعداد walledgarden`) {
+		t.Fatal("فشل walledgarden لسه بيموت من غير ما يوقف الخدمتين")
 	}
 	if strings.Contains(sh, `die "تسطيب dnsmasq-full فشل`) {
 		t.Fatal("install.sh لسه بيوقف بعد فشل dnsmasq-full — لازم يرجّع dnsmasq ويكمل، والفحص في القسم 7 هو اللي يوقف")
@@ -136,6 +155,7 @@ func TestInstallShChecksRouterEssentials(t *testing.T) {
 	for _, want := range []string{
 		"for _p in 22 53 67 443; do",
 		"السماح الأساسي مش ظاهر في ndsRTR",
+		`"accept"`, // قاعدة drop لنفس البورت مش سماح
 	} {
 		if !strings.Contains(sh, want) {
 			t.Fatalf("install.sh ناقص: %q", want)

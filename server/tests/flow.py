@@ -24,6 +24,20 @@ CALLS = "/tmp/stub/calls.log"
 DB = "/tmp/stub/test.db.json"
 fails = []
 
+def decode_custom(page):
+    """بيقرا custom من الرابط ويفك url-encode وbase64url زي ما openNDS بيعمل."""
+    m = re.search(r'custom=([^"&\s>]+)', page)
+    if not m:
+        return None
+    v = urllib.parse.unquote(m.group(1))
+    try:
+        raw = base64.urlsafe_b64decode(v + "=" * (-len(v) % 4)).decode()
+        if "hc1" in raw:
+            return raw
+    except Exception:
+        pass
+    return v
+
 def check(name, cond, extra=""):
     print(("PASS  " if cond else "FAIL  ") + name + (("  " + str(extra)) if (extra and not cond) else ""))
     if not cond:
@@ -43,9 +57,12 @@ def api(path, method="GET", body=None, token=TOKEN):
     except urllib.error.HTTPError as e:
         return e.code, json.loads(e.read().decode())
 
-def fas_get(mac, ip="127.0.0.1", origin="http://example.com/", gw=True):
+def fas_get(mac, ip="127.0.0.1", origin="http://example.com/", gw=True, authdir=False):
     set_neigh(ip, mac)
-    gwp = ", gatewayaddress=192.168.1.1, authdir=/opennds_auth/" if gw else ""
+    # openNDS 11 مع fas_secure_enabled=1 مش بيبعت authdir خالص
+    gwp = ", gatewayaddress=192.168.1.1:2050" if gw else ""
+    if authdir:
+        gwp += ", authdir=/opennds_auth/"
     raw = "clientip=%s, clientmac=%s, gatewayname=test, hid=abc123%s, originurl=%s, clientif=br-lan" % (ip, mac, gwp, origin)
     b = base64.b64encode(raw.encode()).decode()
     with urllib.request.urlopen(FAS + "/fas?fas=" + urllib.parse.quote(b), timeout=10) as r:
@@ -194,9 +211,11 @@ def main():
         page = login("A4:2B:8C:11:03:9F", code)
         check("login success page", "تم الاتصال" in page, page[:200])
         # المسار الأساسي: redirect لـ openNDS بالـ rhid والحدود في custom
-        check("redirect to openNDS authdir", "192.168.1.1/opennds_auth/?tok=" in page, page[:200])
+        check("redirect to openNDS authdir", "http://192.168.1.1:2050/opennds_auth/?tok=" in page, page[:300])
         check("redirect carries rhid tok", "tok=" in page and len(page) > 0)
-        check("redirect carries custom limits", "custom=hc1%7C" in page, page[:200])
+        dec = decode_custom(page)
+        check("redirect carries custom limits", dec is not None and dec.startswith("hc1|")
+              and dec.split("|")[1] == code and len(dec.split("|")) == 7, dec)
         auth_line = [l for l in calls().splitlines() if l.startswith("AUTH")]
         check("no ndsctl auth on the openNDS path", len(auth_line) == 0, auth_line)
         # openNDS هو اللي وثّق الجهاز: بنحاكيه في الستَب

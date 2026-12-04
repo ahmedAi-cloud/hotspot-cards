@@ -8,7 +8,8 @@
 #
 # الـ custom بييجي من صفحة الدخول بالشكل:
 #   hc1|code|upload_rate|download_rate|upload_quota|download_quota|session_min
-# وopenNDS بيعمله url-encode قبل ما يبعته (بيبقى hc1%7C...)، فبنفك الترميز الأول.
+# وصفحتنا بتبعته base64url (زي أمثلة openNDS الرسمية)، وopenNDS بيعمل عليه
+# url-encode قبل ما يبعته هنا. فبنفك الترميزين، وبنقبل الخام كمان للاحتياط.
 
 # logger مش مضمون في كل بيئة — لو مش موجود منكسرش
 hc_log() {
@@ -17,17 +18,51 @@ hc_log() {
 	fi
 }
 
-HC_RAW=""
-for hc_a in "$@"; do
-	case "$hc_a" in
-	*hc1*) HC_RAW="$hc_a" ;;
-	esac
-done
+# فك ترميز الـ URL اللي openNDS بيعمله على الـ custom
+hc_urldecode() {
+	printf '%s' "$1" | sed \
+		-e 's/%7[cC]/|/g' \
+		-e 's/%7[bB]/;/g' \
+		-e 's/%2[Bb]/+/g' \
+		-e 's/%2[Ff]/\//g' \
+		-e 's/%3[Dd]/=/g' \
+		-e 's/%20/ /g'
+}
 
-if [ -z "$HC_RAW" ]; then
-	hc_log "مفيش custom من صفحة الكروت — من غير حدود"
+# فك base64 / base64url (من غير padding)
+hc_b64decode() {
+	hc_b64_s=$(printf '%s' "$1" | sed -e 's/-/+/g' -e 's/_/\//g')
+	case $((${#hc_b64_s} % 4)) in
+	2) hc_b64_s="${hc_b64_s}==" ;;
+	3) hc_b64_s="${hc_b64_s}=" ;;
+	esac
+	printf '%s' "$hc_b64_s" | base64 -d 2>/dev/null
+}
+
+# مكان الـ custom: $7 في نداء auth_client، و$8 في باقي النداءات.
+# (ده ترتيب binauth_log.sh نفسه؛ وبنشوف الاتنين وبعدهم أي باراميتر تاني)
+hc_try() {
+	hc_t=$(hc_urldecode "$1")
+	case "$hc_t" in
+	*hc1*) HC_DEC="$hc_t"; return 0 ;;
+	esac
+	hc_t2=$(hc_b64decode "$hc_t")
+	case "$hc_t2" in
+	*hc1*) HC_DEC="$hc_t2"; return 0 ;;
+	esac
+	return 1
+}
+
+HC_DEC=""
+hc_try "$7" || hc_try "$8" || {
+	for hc_a in "$@"; do
+		hc_try "$hc_a" && break
+	done
+}
+
+if [ -z "$HC_DEC" ]; then
+	hc_log "مفيش custom مفهوم من صفحة الكروت — الجلسة من غير حدود"
 else
-	HC_DEC=$(printf '%s' "$HC_RAW" | sed -e 's/%7[cC]/|/g' -e 's/%7[bB]/;/g')
 	HC_CODE=$(printf '%s' "$HC_DEC" | cut -d'|' -f2)
 	HC_UP=$(printf '%s' "$HC_DEC" | cut -d'|' -f3)
 	HC_DOWN=$(printf '%s' "$HC_DEC" | cut -d'|' -f4)

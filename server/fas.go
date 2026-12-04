@@ -19,14 +19,15 @@ import (
 )
 
 type fasInfo struct {
-	ClientIP  string
-	ClientMAC string
-	Gateway   string
-	GatewayIP string
-	AuthDir   string
-	OriginURL string
-	HID       string
-	Raw       string
+	ClientIP   string
+	ClientMAC  string
+	Gateway    string
+	GatewayIP  string
+	GatewayURL string
+	AuthDir    string
+	OriginURL  string
+	HID        string
+	Raw        string
 }
 
 // parseFAS: المستوى 1 بيبعت الـ query string base64، والمستوى 0 بيبعتها خام.
@@ -55,6 +56,8 @@ func parseFAS(raw string) fasInfo {
 			info.Gateway = kv[1]
 		case "gatewayaddress":
 			info.GatewayIP = kv[1]
+		case "gatewayurl":
+			info.GatewayURL = kv[1]
 		case "authdir":
 			info.AuthDir = kv[1]
 		case "originurl":
@@ -300,18 +303,54 @@ func (s *Server) rhid(hid string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// defaultAuthDir: قيمة authdir الافتراضية في openNDS (DEFAULT_AUTHDIR في conf.h).
+// openNDS 11 مع fas_secure_enabled=1 مش بيبعت authdir في البلوب خالص،
+// فالاعتماد على وجوده معناه إن التحويل مش بيحصل والمسار الأساسي بيقع على ndsctl.
+const defaultAuthDir = "opennds_auth"
+
+// gatewayHost: gatewayaddress جاي "ip:port"؛ لو مش موجود بناخد المضيف من gatewayurl.
+func gatewayHost(info fasInfo) string {
+	gw := strings.TrimSpace(info.GatewayIP)
+	if gw == "" && info.GatewayURL != "" {
+		u := info.GatewayURL
+		u = strings.TrimPrefix(u, "https://")
+		u = strings.TrimPrefix(u, "http://")
+		if i := strings.IndexByte(u, '/'); i >= 0 {
+			u = u[:i]
+		}
+		gw = u
+	}
+	gw = strings.TrimPrefix(gw, "https://")
+	gw = strings.TrimPrefix(gw, "http://")
+	if i := strings.IndexByte(gw, '/'); i >= 0 {
+		gw = gw[:i]
+	}
+	return gw
+}
+
+// encodeCustom: openNDS بياخد custom من الـ query وبيعمل عليه url-encode قبل ما
+// يديه لـ BinAuth، وأمثلته الرسمية بتبعت الـ custom base64. بنستخدم base64url
+// من غير padding عشان مفيش + أو / أو = تتلخبط في الـ URL.
+func encodeCustom(custom string) string {
+	return base64.RawURLEncoding.EncodeToString([]byte(custom))
+}
+
 // ndsAuthURL: عنوان openNDS اللي بيأكد الجلسة بنفسه (fas_secure_enabled=1)
 func ndsAuthURL(info fasInfo, rhid, redir, custom string) string {
-	if rhid == "" || info.GatewayIP == "" || info.AuthDir == "" {
+	gw := gatewayHost(info)
+	if rhid == "" || gw == "" {
 		return ""
 	}
 	dir := info.AuthDir
+	if dir == "" {
+		dir = defaultAuthDir
+	}
 	if !strings.HasPrefix(dir, "/") {
 		dir = "/" + dir
 	}
 	dir = strings.TrimSuffix(dir, "/")
-	return "http://" + info.GatewayIP + dir + "/?tok=" + url.QueryEscape(rhid) +
-		"&redir=" + url.QueryEscape(redir) + "&custom=" + url.QueryEscape(custom)
+	return "http://" + gw + dir + "/?tok=" + url.QueryEscape(rhid) +
+		"&redir=" + url.QueryEscape(redir) + "&custom=" + url.QueryEscape(encodeCustom(custom))
 }
 
 func (s *Server) renderDone(w http.ResponseWriter, st Settings, info fasInfo, code, msg, rhid, custom string) {

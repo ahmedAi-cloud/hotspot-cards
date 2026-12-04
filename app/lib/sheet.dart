@@ -4,11 +4,14 @@ import 'package:flutter/services.dart' show rootBundle;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
-/// Builds the printable A4 sheet: 40 cards per page, 4 x 10, 46 x 25 mm, black and white.
+/// ورقة الطباعة: A4، 40 كارت، 4×10، 46×25 مم، أبيض وأسود.
+/// الكارت فيه: الكود + الحجم + السعر. من غير سرعة.
+/// template: 1 مرتب / 2 شريط الحجم / 3 بسيط (الافتراضي).
 Future<List<int>> buildCardsPdf({
   required List<String> codes,
-  required String limitLabel,
-  required String speedLabel,
+  required String sizeLabel,
+  required String priceLabel,
+  int template = 3,
   int perPage = 40,
 }) async {
   final fontData = await rootBundle.load('assets/fonts/NotoSansArabic-Regular.ttf');
@@ -19,48 +22,114 @@ Future<List<int>> buildCardsPdf({
   const cols = 4;
   const rows = 10;
 
+  pw.TextStyle ar(double size, {PdfColor? color}) =>
+      pw.TextStyle(font: arabic, fontSize: size, color: color ?? PdfColors.black);
+
   pw.Widget card(String? code) {
-    if (code == null) {
-      return pw.SizedBox(width: cardW, height: cardH);
+    if (code == null) return pw.SizedBox(width: cardW, height: cardH);
+    final hasPrice = priceLabel.trim().isNotEmpty;
+    final codeWidget = pw.Text(
+      code,
+      style: pw.TextStyle(
+          font: pw.Font.courierBold(), fontSize: template == 3 ? 14 : 13, letterSpacing: 1),
+      textDirection: pw.TextDirection.ltr,
+    );
+
+    pw.Widget body;
+    if (template == 2) {
+      body = pw.Column(
+        crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+        children: [
+          pw.SizedBox(height: 1.5),
+          pw.Container(
+            height: 12,
+            alignment: pw.Alignment.center,
+            color: PdfColors.black,
+            child: pw.Text(sizeLabel,
+                style: ar(6.5, color: PdfColors.white), textDirection: pw.TextDirection.rtl),
+          ),
+          pw.Expanded(child: pw.Center(child: codeWidget)),
+          pw.Padding(
+            padding: const pw.EdgeInsets.fromLTRB(4, 0, 4, 3),
+            child: pw.Row(
+              mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+              crossAxisAlignment: pw.CrossAxisAlignment.end,
+              children: [
+                pw.Text('واي فاي',
+                    style: ar(6, color: PdfColors.grey700), textDirection: pw.TextDirection.rtl),
+                if (hasPrice)
+                  pw.Container(
+                    height: 11,
+                    alignment: pw.Alignment.center,
+                    padding: const pw.EdgeInsets.symmetric(horizontal: 5),
+                    color: PdfColors.black,
+                    child: pw.Text(priceLabel,
+                        style: ar(6.5, color: PdfColors.white),
+                        textDirection: pw.TextDirection.rtl),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      );
+    } else if (template == 1) {
+      body = pw.Column(
+        children: [
+          pw.Padding(
+            padding: const pw.EdgeInsets.only(top: 3),
+            child: pw.Text('واي فاي',
+                style: ar(6, color: PdfColors.grey700), textDirection: pw.TextDirection.rtl),
+          ),
+          pw.Expanded(child: pw.Center(child: codeWidget)),
+          pw.Padding(
+            padding: const pw.EdgeInsets.fromLTRB(4, 0, 4, 4),
+            child: pw.Row(
+              mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+              children: [
+                if (hasPrice)
+                  pw.Text(sizeLabel,
+                      style: ar(6.5, color: PdfColors.grey700),
+                      textDirection: pw.TextDirection.rtl)
+                else
+                  pw.SizedBox(),
+                pw.Text(hasPrice ? priceLabel : sizeLabel,
+                    style: ar(6.5), textDirection: pw.TextDirection.rtl),
+              ],
+            ),
+          ),
+        ],
+      );
+    } else {
+      body = pw.Column(
+        children: [
+          pw.Expanded(child: pw.Center(child: codeWidget)),
+          pw.Row(
+            mainAxisAlignment: pw.MainAxisAlignment.center,
+            crossAxisAlignment: pw.CrossAxisAlignment.center,
+            children: [
+              pw.Text(sizeLabel, style: ar(7), textDirection: pw.TextDirection.rtl),
+              if (hasPrice) ...[
+                pw.Container(
+                  width: 0.5,
+                  height: 8,
+                  margin: const pw.EdgeInsets.symmetric(horizontal: 5),
+                  color: PdfColors.grey600,
+                ),
+                pw.Text(priceLabel, style: ar(7), textDirection: pw.TextDirection.rtl),
+              ],
+            ],
+          ),
+          pw.SizedBox(height: 4),
+        ],
+      );
     }
+
     return pw.Container(
       width: cardW,
       height: cardH,
-      decoration: pw.BoxDecoration(
-        border: pw.Border.all(width: 0.4, color: PdfColors.grey700),
-      ),
-      padding: const pw.EdgeInsets.symmetric(horizontal: 3, vertical: 2.5),
-      child: pw.Column(
-        mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-        crossAxisAlignment: pw.CrossAxisAlignment.center,
-        children: [
-          pw.Text(
-            'واي فاي',
-            style: pw.TextStyle(font: arabic, fontSize: 6.5, color: PdfColors.grey800),
-            textDirection: pw.TextDirection.rtl,
-          ),
-          pw.Text(
-            code,
-            style: pw.TextStyle(font: pw.Font.courierBold(), fontSize: 13, letterSpacing: 0.8),
-            textDirection: pw.TextDirection.ltr,
-          ),
-          pw.Row(
-            mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-            children: [
-              pw.Text(
-                limitLabel,
-                style: pw.TextStyle(font: arabic, fontSize: 6, color: PdfColors.grey800),
-                textDirection: pw.TextDirection.rtl,
-              ),
-              pw.Text(
-                speedLabel,
-                style: pw.TextStyle(font: arabic, fontSize: 6, color: PdfColors.grey800),
-                textDirection: pw.TextDirection.rtl,
-              ),
-            ],
-          ),
-        ],
-      ),
+      decoration: pw.BoxDecoration(border: pw.Border.all(width: 0.4, color: PdfColors.grey800)),
+      padding: template == 2 ? pw.EdgeInsets.zero : const pw.EdgeInsets.symmetric(horizontal: 3),
+      child: body,
     );
   }
 

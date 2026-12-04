@@ -46,10 +46,24 @@ void main() {
   });
 
   test('pdf sheet has 40 slots and real pdf header', () async {
-    final codes = List.generate(40, (i) => 'AB${i.toString().padLeft(2, '0')}-CD${i.toString().padLeft(2, '0')}');
-    final bytes = await buildCardsPdf(codes: codes, limitLabel: '2 جيجا', speedLabel: '10 ميجا');
-    expect(bytes.length, greaterThan(1000));
-    expect(String.fromCharCodes(bytes.sublist(0, 4)), '%PDF');
+    final codes = List.generate(
+        40, (i) => 'AB${i.toString().padLeft(2, '0')}-CD${i.toString().padLeft(2, '0')}');
+    for (final t in [1, 2, 3]) {
+      final bytes = await buildCardsPdf(
+          codes: codes, sizeLabel: '2 جيجا', priceLabel: '30 جنيه', template: t);
+      expect(bytes.length, greaterThan(1000));
+      expect(String.fromCharCodes(bytes.sublist(0, 4)), '%PDF');
+    }
+    final noPrice =
+        await buildCardsPdf(codes: codes, sizeLabel: '2 جيجا', priceLabel: '', template: 3);
+    expect(noPrice.length, greaterThan(1000));
+  });
+
+  test('settings keep the chosen card template', () {
+    const s = HotspotSettings(netName: 'ن', phone: '1', note: 'x', cardTemplate: 2);
+    expect(HotspotSettings.fromJson(s.toJson()).cardTemplate, 2);
+    expect(const HotspotSettings().cardTemplate, 3);
+    expect(HotspotSettings.fromJson({'card_template': 9}).cardTemplate, 3);
   });
 
   testWidgets('setup screen asks for device address and token', (tester) async {

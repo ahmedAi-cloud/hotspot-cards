@@ -62,9 +62,10 @@ type DB struct {
 }
 
 type Settings struct {
-	NetName string `json:"net_name"`
-	Phone   string `json:"phone"`
-	Note    string `json:"note"`
+	NetName      string `json:"net_name"`
+	Phone        string `json:"phone"`
+	Note         string `json:"note"`
+	CardTemplate int    `json:"card_template"` // 1, 2 or 3 — شكل الكارت المطبوع
 }
 
 type Store struct {

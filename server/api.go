@@ -261,6 +261,9 @@ func (s *Server) handleSettingsSave(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "بيانات غلط")
 		return
 	}
+	if st.CardTemplate < 1 || st.CardTemplate > 3 {
+		st.CardTemplate = 3
+	}
 	if err := s.store.SetSettings(st); err != nil {
 		writeErr(w, 500, err.Error())
 		return

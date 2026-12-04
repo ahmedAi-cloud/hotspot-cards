@@ -182,15 +182,30 @@ class HotspotSettings {
   final String netName;
   final String phone;
   final String note;
-  const HotspotSettings({this.netName = '', this.phone = '', this.note = ''});
+  final int cardTemplate; // 1 / 2 / 3 — شكل الكارت المطبوع
+  const HotspotSettings({
+    this.netName = '',
+    this.phone = '',
+    this.note = '',
+    this.cardTemplate = 3,
+  });
 
-  factory HotspotSettings.fromJson(Map<String, dynamic> j) => HotspotSettings(
-        netName: (j['net_name'] ?? '').toString(),
-        phone: (j['phone'] ?? '').toString(),
-        note: (j['note'] ?? '').toString(),
-      );
+  factory HotspotSettings.fromJson(Map<String, dynamic> j) {
+    final t = _i(j['card_template']);
+    return HotspotSettings(
+      netName: (j['net_name'] ?? '').toString(),
+      phone: (j['phone'] ?? '').toString(),
+      note: (j['note'] ?? '').toString(),
+      cardTemplate: (t >= 1 && t <= 3) ? t : 3,
+    );
+  }
 
-  Map<String, dynamic> toJson() => {'net_name': netName, 'phone': phone, 'note': note};
+  Map<String, dynamic> toJson() => {
+        'net_name': netName,
+        'phone': phone,
+        'note': note,
+        'card_template': cardTemplate,
+      };
 }
 
 class Stats {

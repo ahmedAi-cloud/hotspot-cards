@@ -1198,6 +1198,8 @@ class _VouchersScreenState extends State<VouchersScreen> {
   bool _print = true;
   List<String> _lastCodes = [];
   String? _lastFile;
+  int _template = 3;
+  HotspotSettings _saved = const HotspotSettings();
 
   @override
   void initState() {
@@ -1208,14 +1210,48 @@ class _VouchersScreenState extends State<VouchersScreen> {
   Future<void> _loadProfiles() async {
     try {
       final p = await widget.api.profiles();
+      final st = await widget.api.getSettings();
       if (!mounted) return;
       setState(() {
         _profiles = p;
+        _saved = st;
+        _template = st.cardTemplate;
         _profileId ??= p.isNotEmpty ? p.first.profile.id : null;
       });
     } catch (e) {
       widget.toast(e.toString(), error: true);
     }
+  }
+
+  Future<void> _setTemplate(int t) async {
+    setState(() => _template = t);
+    final next = HotspotSettings(
+      netName: _saved.netName,
+      phone: _saved.phone,
+      note: _saved.note,
+      cardTemplate: t,
+    );
+    try {
+      await widget.api.saveSettings(next);
+      if (mounted) setState(() => _saved = next);
+    } catch (e) {
+      widget.toast('مش قادر أحفظ الشكل: $e', error: true);
+    }
+  }
+
+  String get _sizeLabel {
+    final p = _selected;
+    if (p == null) return '';
+    if (p.dataMb <= 0) return 'بدون حد';
+    final gb = p.dataMb / 1024;
+    return '${gb == gb.roundToDouble() ? gb.toStringAsFixed(0) : gb.toStringAsFixed(1)} جيجا';
+  }
+
+  String get _priceLabel {
+    final p = _selected;
+    if (p == null || p.price <= 0) return '';
+    final v = p.price;
+    return '${v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toStringAsFixed(1)} جنيه';
   }
 
   Profile? get _selected {
@@ -1271,17 +1307,13 @@ class _VouchersScreenState extends State<VouchersScreen> {
 
   Future<void> _savePdf() async {
     if (_lastCodes.isEmpty) return;
-    final p = _selected;
     setState(() => _busy = true);
     try {
       final bytes = await buildCardsPdf(
         codes: _lastCodes,
-        limitLabel: p == null
-            ? ''
-            : (p.dataMb > 0
-                ? '${(p.dataMb / 1024).toStringAsFixed(p.dataMb % 1024 == 0 ? 0 : 1)} جيجا'
-                : (p.uptimeMin > 0 ? humanDuration(p.uptimeMin * 60) : 'بدون حد')),
-        speedLabel: p == null ? '' : '${kbpsToMbps(p.downKbps)} ميجا',
+        sizeLabel: _sizeLabel,
+        priceLabel: _priceLabel,
+        template: _template,
       );
       final stamp = DateTime.now().millisecondsSinceEpoch;
       final path = '${_saveDir()}${Platform.pathSeparator}cards-$stamp.pdf';
@@ -1398,6 +1430,33 @@ class _VouchersScreenState extends State<VouchersScreen> {
                       ),
                     ]),
                     const SizedBox(height: 14),
+                    const Text('شكل الكارت',
+                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: kDark)),
+                    const SizedBox(height: 6),
+                    Row(children: [
+                      for (final t in const [1, 2, 3]) ...[
+                        ChoiceChip(
+                          label: Text(
+                            t == 1 ? '1: مرتب' : (t == 2 ? '2: شريط الحجم' : '3: بسيط'),
+                            style: const TextStyle(fontSize: 12.5),
+                          ),
+                          selected: _template == t,
+                          onSelected: (_) => _setTemplate(t),
+                        ),
+                        const SizedBox(width: 8),
+                      ],
+                      Expanded(
+                        child: Text(
+                          _template == 3
+                              ? 'الكود كبير، وتحته سطر فيه الحجم والسعر'
+                              : (_template == 2
+                                  ? 'الحجم في شريط فوق، والسعر في مربع تحت'
+                                  : 'واي فاي فوق، والسعر يمين والحجم شمال'),
+                          style: const TextStyle(fontSize: 11.5, color: Colors.black45),
+                        ),
+                      ),
+                    ]),
+                    const SizedBox(height: 14),
                     Row(children: [
                       FilledButton.icon(
                         onPressed: _busy ? null : _generate,
@@ -1510,6 +1569,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   final TextEditingController _net = TextEditingController();
   final TextEditingController _phone = TextEditingController();
   final TextEditingController _note = TextEditingController();
+  int _template = 3;
   bool _busy = false;
 
   @override
@@ -1526,6 +1586,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         _net.text = s.netName;
         _phone.text = s.phone;
         _note.text = s.note;
+        _template = s.cardTemplate;
       });
     } catch (e) {
       widget.toast(e.toString(), error: true);
@@ -1552,6 +1613,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         netName: _net.text.trim(),
         phone: _phone.text.trim(),
         note: _note.text.trim(),
+        cardTemplate: _template,
       ));
       widget.toast('اتحفظ');
     } catch (e) {

@@ -75,6 +75,10 @@ type Settings struct {
 	Phone        string `json:"phone"`
 	Note         string `json:"note"`
 	CardTemplate int    `json:"card_template"` // 1, 2 or 3 — شكل الكارت المطبوع
+	// تصميم البوابة المخصص (HTML كامل). فاضي = التصميم الافتراضي.
+	PortalLogin  string `json:"portal_login"`
+	PortalStatus string `json:"portal_status"`
+	PortalPrices string `json:"portal_prices"`
 }
 
 type Store struct {

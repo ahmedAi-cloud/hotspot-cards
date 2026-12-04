@@ -200,6 +200,8 @@ func (s *Server) routesFAS(m *http.ServeMux) {
 	m.HandleFunc("GET /{$}", s.handleFASGet)
 	m.HandleFunc("GET /fas", s.handleFASGet)
 	m.HandleFunc("POST /login", s.handleFASLogin)
+	m.HandleFunc("GET /status", s.handleFASStatus)
+	m.HandleFunc("GET /prices", s.handleFASPrices)
 }
 
 const fasHead = `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
@@ -255,27 +257,7 @@ func (s *Server) renderBlocked(w http.ResponseWriter, st Settings) {
 
 func (s *Server) renderForm(w http.ResponseWriter, st Settings, info fasInfo, tid, errMsg string) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	var b strings.Builder
-	fmt.Fprintf(&b, fasHead, html.EscapeString(st.NetName))
-	fmt.Fprintf(&b, "<h1>%s</h1><p class=\"sub\">اكتب كود الكارت اللي معاك واتصل بالإنترنت</p>", html.EscapeString(st.NetName))
-	if errMsg != "" {
-		fmt.Fprintf(&b, "<div class=\"err\">%s</div>", html.EscapeString(errMsg))
-	}
-	fmt.Fprintf(&b, `<form method="post" action="/login" autocomplete="off">
-<input type="hidden" name="fas" value="%s">
-<input type="hidden" name="t" value="%s">
-<label>كود الكارت</label>
-<input type="text" name="code" dir="ltr" inputmode="text" autocapitalize="characters" autocomplete="off" spellcheck="false" autofocus placeholder="00000000" maxlength="20">
-<button type="submit">اتصل</button></form>`, html.EscapeString(info.Raw), html.EscapeString(tid))
-	if st.Note != "" {
-		fmt.Fprintf(&b, "<div class=\"note\">%s</div>", html.EscapeString(st.Note))
-	}
-	if st.Phone != "" {
-		fmt.Fprintf(&b, "<div class=\"note\">للاشتراك أو الاستفسار: %s</div>", html.EscapeString(st.Phone))
-	}
-	fmt.Fprintf(&b, "<div class=\"meta\"><span>%s</span><span>%s</span></div>", html.EscapeString(info.ClientIP), html.EscapeString(info.ClientMAC))
-	b.WriteString(pageEnd())
-	_, _ = w.Write([]byte(b.String()))
+	_, _ = w.Write([]byte(s.portalLogin(st, info, tid, errMsg)))
 }
 
 // safeRedir: href للـ originurl بس لو http/https. أي scheme تاني (javascript:, data:)
@@ -354,41 +336,20 @@ func ndsAuthURL(info fasInfo, rhid, redir, custom string) string {
 }
 
 func (s *Server) renderDone(w http.ResponseWriter, st Settings, info fasInfo, code, msg, rhid, custom string) {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	redir := safeRedir(info.OriginURL)
-	var b strings.Builder
-	fmt.Fprintf(&b, fasHead, html.EscapeString(st.NetName))
-	fmt.Fprintf(&b, "<h1>تم الاتصال</h1><div class=\"ok\">%s</div>", html.EscapeString(msg))
-	if c, ok := s.store.Card(code); ok {
-		if p, ok2 := s.store.Profile(c.ProfileID); ok2 {
-			fmt.Fprintf(&b, "<div class=\"note\">الباقة: <b>%s</b>", html.EscapeString(p.Name))
-			if p.DataMB > 0 {
-				left := remainBytes(c, p)
-				fmt.Fprintf(&b, "<br>فاضل من البيانات: %s", humanBytes(left))
-			}
-			if p.UptimeMin > 0 {
-				left := remainSec(c, p)
-				fmt.Fprintf(&b, "<br>فاضل من الوقت: %s", humanDur(left))
-			}
-			b.WriteString("</div>")
-		}
-	}
-	authURL := ndsAuthURL(info, rhid, redir, custom)
-	if authURL != "" {
+	var extra strings.Builder
+	if authURL := ndsAuthURL(info, rhid, redir, custom); authURL != "" {
 		// openNDS هو اللي بيوثّق الجلسة بعد ما نرجّعله الـ rhid
-		fmt.Fprintf(&b, `<meta http-equiv="refresh" content="1;url=%s">
+		fmt.Fprintf(&extra, `<meta http-equiv="refresh" content="1;url=%s">
 <div class="note">بنكمّل الاتصال…</div>
-<a href="%s"><button>كمّل التصفح</button></a>`, html.EscapeString(authURL), html.EscapeString(authURL))
+<button type="button" onclick="location.href='%s'">كمّل التصفح</button>`,
+			html.EscapeString(authURL), html.EscapeString(authURL))
 	} else {
-		fmt.Fprintf(&b, `<div class="note">لو الإنترنت لسه مش شغال، اقفل الصفحة وافتحها تاني.</div>
-<a href="%s"><button>كمّل التصفح</button></a>`, html.EscapeString(redir))
+		fmt.Fprintf(&extra, `<div class="note">لو الإنترنت لسه مش شغال، اقفل الصفحة وافتحها تاني.</div>
+<button type="button" onclick="location.href='%s'">كمّل التصفح</button>`, html.EscapeString(redir))
 	}
-	if rhid != "" {
-		fmt.Fprintf(&b, `<div class="note" data-rhid="%s">خلاص، اتصلت.</div>`, html.EscapeString(rhid))
-	}
-	fmt.Fprintf(&b, "<div class=\"meta\"><span>%s</span><span>%s</span></div>", html.EscapeString(info.ClientIP), html.EscapeString(info.ClientMAC))
-	b.WriteString(pageEnd())
-	_, _ = w.Write([]byte(b.String()))
+	sess, _ := s.store.ActiveSessionByMAC(info.ClientMAC)
+	s.statusPage(w, st, info, sess, code, msg, extra.String())
 }
 
 // ---------- حد المحاولات: الغلط بس ----------

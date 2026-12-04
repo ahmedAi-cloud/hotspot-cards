@@ -107,9 +107,9 @@ jobs:
           merge-multiple: true
       - name: add scripts and checksums
         run: |
-          cp install.sh uninstall.sh dist/
+          cp install.sh uninstall.sh openwrt/binauth.sh openwrt/hotspotd.init dist/
           cd dist
-          sha256sum hotspotd-linux-* > SHA256SUMS
+          sha256sum hotspotd-linux-* binauth.sh hotspotd.init > SHA256SUMS
           cat SHA256SUMS
           ls -lh
       - uses: softprops/action-gh-release@v2

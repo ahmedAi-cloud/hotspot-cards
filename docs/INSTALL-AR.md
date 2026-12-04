@@ -59,6 +59,9 @@ uci show opennds
 uci get opennds.@opennds[0].auto_run              # لازم 1
 uci get opennds.@opennds[0].authdir               # لازم opennds_auth
 uci get opennds.@opennds[0].custombinauth         # لازم /etc/hotspotd/binauth.sh
+uci get opennds.@opennds[0].sessiontimeout        # لازم 0 (7ج)
+uci get opennds.@opennds[0].authidletimeout       # لازم 0 (7ج)
+ls -l /etc/hotspotd/binauth.sh                    # لازم موجود وقابل للتنفيذ
 
 # 3) openNDS شغال وماسك الواجهة
 ndsctl status | head -20
@@ -189,3 +192,14 @@ openNDS عنده مسارين بياخدوا نفس الرقم بوحدتين م
 - `server/install_sh_test.go` — `TestInstallShDisablesOpenNDSTimeouts`: `install.sh` فيه السطرين، ومش بيلمس `preauthidletimeout`. و`TestOpenNDSOptionNames`: مفيش أسماء خيارات بأسماء غلط (`auth_idle_timeout` وأمثالها).
 - `server/reconcile_test.go` — `TestDayCardSecondsNotMinutes`: كارت 1440 دقيقة → `LimitSec = 86400`، والسكربت بيطلع `86400` في أول الخمسة (ثواني مش دقايق)، والـ poll بيسيبه شغال بعد 23 ساعة وبيقطعه عند 24 ساعة بالظبط.
 - `TestPollCutsWhenOpenNDSSessionRunsLong`: openNDS بيقول `session_end` بعد 30 يوم، والـ poll بيقطع عند حد الكارت الحقيقي.
+
+## 10. التسطيب بملف واحد
+
+- `install.sh` لوحده كفاية: بينزّل `hotspotd-linux-<arch>` و`binauth.sh` و`hotspotd.init`
+  من نفس الـ release (`releases/latest/download`) ويتحقق من `SHA256SUMS` قبل التسطيب.
+- لو `openwrt/binauth.sh` و`openwrt/hotspotd.init` موجودين جنبه (زي ما في Source code zip)
+  بيستخدمهم من غير تحميل.
+- **لو `binauth.sh` مش موجود ومش عارف ينزّله، التسطيب بيقف** برسالة واضحة. قبل كده كان
+  بيكمل بتحذير، والنتيجة إن الجهاز بيدخل من غير حدود من أول لحظة — يعني الحدود كلها
+  اللي في الملف ده مش شغالة.
+- `hotspotd.init` لو مش موجود ولا نزل، بيتكتب من الأول جوه السكربت (نفس المحتوى).

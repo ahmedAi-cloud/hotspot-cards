@@ -43,3 +43,45 @@ func TestOpenNDSOptionNames(t *testing.T) {
 		}
 	}
 }
+
+// ملف واحد بس (install.sh) لازم يكفي: سكربتات openwrt بتنزل من الـ release
+func TestInstallShFetchesOpenwrtScripts(t *testing.T) {
+	b, err := os.ReadFile("../install.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sh := string(b)
+	for _, want := range []string{
+		"resolve_script binauth.sh",
+		"resolve_script hotspotd.init",
+		"$BASE/$_name",
+	} {
+		if !strings.Contains(sh, want) {
+			t.Fatalf("install.sh مش بينزّل السكربتات: ناقص %q", want)
+		}
+	}
+	// من غير binauth.sh الحدود مش بتتطبق — ممنوع يعدي بتحذير
+	if strings.Contains(sh, "BinAuth مش هيتسطّب") {
+		t.Fatal("install.sh لسه بيعدي من غير BinAuth بتحذير")
+	}
+	if !strings.Contains(sh, "مش لاقي binauth.sh") {
+		t.Fatal("install.sh مش بيوقف لو binauth.sh مش موجود")
+	}
+}
+
+// الـ release لازم ينشر السكربتات مع البصمات، وإلا التحميل في التست اللي فوق هيفشل
+func TestWorkflowPublishesOpenwrtScripts(t *testing.T) {
+	b, err := os.ReadFile("../.github/workflows/build.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wf := string(b)
+	for _, want := range []string{
+		"openwrt/binauth.sh openwrt/hotspotd.init dist/",
+		"binauth.sh hotspotd.init > SHA256SUMS",
+	} {
+		if !strings.Contains(wf, want) {
+			t.Fatalf("الـ workflow مش بينشر السكربتات: ناقص %q", want)
+		}
+	}
+}

@@ -14,8 +14,8 @@ INIT="/etc/init.d/hotspotd"
 PROG="/usr/bin/hotspotd"
 
 say() { printf '\033[1;32m==>\033[0m %s\n' "$1"; }
-warn() { printf '\033[1;33m[!]\033[0m %s\n' "$1"; }
-die() { printf '\033[1;31m[x]\033[0m %s\n' "$1"; exit 1; }
+warn() { printf '\033[1;33m[!]\033[0m %s\n' "$1" >&2; }
+die() { printf '\033[1;31m[x]\033[0m %s\n' "$1" >&2; exit 1; }
 
 [ "$(id -u)" = "0" ] || die "لازم تشغله وأنت root"
 
@@ -43,6 +43,38 @@ fetch() { # fetch URL OUTFILE
 	fi
 }
 
+# resolve_script NAME LOCAL: بيرجّع مسار السكربت — اللي جنب install.sh الأول،
+# وبعدين بينزّله من نفس الـ release. البصمة بتتحقق لو موجودة في SHA256SUMS.
+resolve_script() {
+	_name="$1"
+	_local="$2"
+	if [ -f "$_local" ]; then
+		printf '%s' "$_local"
+		return 0
+	fi
+	_tmp="/tmp/$_name.$$"
+	say "بننزّل $_name من GitHub…" >&2
+	fetch "$BASE/$_name" "$_tmp" || return 1
+	[ -s "$_tmp" ] || return 1
+	_sums="/tmp/hotspotd-sums.$$"
+	if fetch "$BASE/SHA256SUMS" "$_sums" 2>/dev/null; then
+		_want="$(grep " $_name\$" "$_sums" | awk '{print $1}')"
+		if [ -n "$_want" ]; then
+			_got="$(sha256sum "$_tmp" | awk '{print $1}')"
+			if [ "$_got" != "$_want" ]; then
+				warn "بصمة $_name مش مطابقة — مش هسطّبه"
+				rm -f "$_tmp" "$_sums"
+				return 1
+			fi
+		else
+			warn "مفيش بصمة لـ $_name في SHA256SUMS — بنسطّب من غير تحقق"
+		fi
+		rm -f "$_sums"
+	fi
+	printf '%s' "$_tmp"
+	return 0
+}
+
 SRC="$1"
 if [ -n "$SRC" ] && [ -f "$SRC" ]; then
 	say "بنستخدم الملف اللي معاك: $SRC"
@@ -64,6 +96,16 @@ else
 	rm -f "$TMP" "$SUMS"
 fi
 say "البرنامج اتسطب في $PROG"
+
+# ---------- 1ب) سكربتات openwrt: binauth.sh وhotspotd.init
+# لو مش موجودين جنب install.sh بننزّلهم من نفس الـ release، فاللي بينزّل ملف
+# واحد بس (install.sh) بياخد تسطيب كامل من غير ملفات زيادة. من غير binauth.sh
+# الحدود مش بتتطبق من أول لحظة، وده مش تحذير عادي — بنوقف التسطيب.
+BINAUTH_SRC="$(resolve_script binauth.sh "$(dirname "$0")/openwrt/binauth.sh")" || BINAUTH_SRC=""
+if [ -z "$BINAUTH_SRC" ]; then
+	die "مش لاقي binauth.sh ولا قدرت أنزّله. نزّله من صفحة Releases وحطه في مجلد openwrt جنب install.sh، أو شغّل install.sh من النسخة الكاملة (Source code zip). من غير السكربت ده الحدود مش بتتطبق من أول لحظة."
+fi
+INIT_SRC="$(resolve_script hotspotd.init "$(dirname "$0")/openwrt/hotspotd.init")" || INIT_SRC=""
 
 # ---------- 2) openNDS
 if ! command -v ndsctl >/dev/null 2>&1 && [ ! -x /usr/sbin/ndsctl ]; then
@@ -127,8 +169,11 @@ chmod 600 "$CONF"
 printf '%s' "$TOKEN" > "$DIR/token"
 chmod 600 "$DIR/token"
 
-install -m 0755 "$(dirname "$0")/openwrt/hotspotd.init" "$INIT" 2>/dev/null || {
-	warn "ملف التشغيل مش جنب السكربت — بنكتبه من الأول"
+if [ -n "$INIT_SRC" ]; then
+	install -m 0755 "$INIT_SRC" "$INIT"
+	case "$INIT_SRC" in /tmp/*) rm -f "$INIT_SRC" ;; esac
+else
+	warn "ملف التشغيل مش جنب السكربت ولا نزل من GitHub — بنكتبه من الأول"
 	cat > "$INIT" <<'INITEOF'
 #!/bin/sh /etc/rc.common
 START=95
@@ -151,7 +196,7 @@ start_service() {
 }
 INITEOF
 	chmod 0755 "$INIT"
-}
+fi
 
 # ---------- 5) إعدادات openNDS
 GW_IF="$(uci -q get network.lan.device || uci -q get network.lan.ifname || echo br-lan)"
@@ -220,8 +265,9 @@ for c in /usr/lib/opennds/binauth_log.sh /usr/lib/opennds/binauth_log; do
 		break
 	fi
 done
-if [ -f "$(dirname "$0")/openwrt/binauth.sh" ]; then
-	install -m 0755 "$(dirname "$0")/openwrt/binauth.sh" "$DIR/binauth.sh"
+if [ -n "$BINAUTH_SRC" ]; then
+	install -m 0755 "$BINAUTH_SRC" "$DIR/binauth.sh"
+	case "$BINAUTH_SRC" in /tmp/*) rm -f "$BINAUTH_SRC" ;; esac
 	uci -q set opennds.@opennds[0].custombinauth="$DIR/binauth.sh"
 	if [ -n "$BINAUTH_LOG" ]; then
 		uci -q set opennds.@opennds[0].binauth="$BINAUTH_LOG"
@@ -230,8 +276,6 @@ if [ -f "$(dirname "$0")/openwrt/binauth.sh" ]; then
 		warn "مش لاقي binauth_log.sh بتاع openNDS — الحدود هتتطبق بالـ ndsctl بس، مش من أول لحظة"
 	fi
 	uci -q commit opennds
-else
-	warn "ملف binauth.sh مش جنب السكربت — BinAuth مش هيتسطّب"
 fi
 
 # التسريع لازم يبقى مقفول وإلا السرعة والحدود مش هتتحكم

@@ -149,6 +149,13 @@ func lookupNeighborMAC(ip string) (string, error) {
 	return "", nil
 }
 
+// الجهاز اللي لسه داخل الشبكة ممكن ميبقاش في جدول الجيران لثانية،
+// فبنحاول كذا مرة على مدى ~2 ثانية قبل ما نرفض.
+var (
+	neighAttempts = 5
+	neighRetryGap = 400 * time.Millisecond
+)
+
 // checkNeighbor: بيرجع nil لو الـ MAC اللي في البلوب هو فعلاً MAC صاحب الـ IP.
 func (s *Server) checkNeighbor(info fasInfo) error {
 	if s.neigh == nil {
@@ -157,17 +164,24 @@ func (s *Server) checkNeighbor(info fasInfo) error {
 	if info.ClientIP == "" || info.ClientMAC == "" {
 		return fmt.Errorf("البلوب ناقص IP أو MAC")
 	}
-	mac, err := s.neigh(info.ClientIP)
-	if err != nil {
-		return err
+	var last error
+	for i := 0; i < neighAttempts; i++ {
+		mac, err := s.neigh(info.ClientIP)
+		switch {
+		case err != nil:
+			last = err
+		case mac == "":
+			last = fmt.Errorf("الجهاز لسه مش موجود في جدول الجيران")
+		case !strings.EqualFold(mac, info.ClientMAC):
+			last = fmt.Errorf("الـ MAC في البلوب مش مطابق لصاحب الـ IP (%s)", mac)
+		default:
+			return nil
+		}
+		if i < neighAttempts-1 {
+			time.Sleep(neighRetryGap)
+		}
 	}
-	if mac == "" {
-		return fmt.Errorf("الجهاز مش موجود في جدول الجيران")
-	}
-	if !strings.EqualFold(mac, info.ClientMAC) {
-		return fmt.Errorf("الـ MAC في البلوب مش مطابق لصاحب الـ IP")
-	}
-	return nil
+	return last
 }
 
 func remoteHost(addr string) string {

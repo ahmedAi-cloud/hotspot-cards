@@ -225,3 +225,23 @@ func TestListenFallback(t *testing.T) {
 		t.Fatalf("مفيش fallback: %s", addr2)
 	}
 }
+
+// جهاز لسه داخل الشبكة: أول محاولة مش في جدول الجيران وبعدين بيظهر
+func TestNeighborRetriesBeforeRefusing(t *testing.T) {
+	s := testServer(t)
+	calls := 0
+	s.neigh = func(ip string) (string, error) {
+		calls++
+		if calls < 3 {
+			return "", nil
+		}
+		return "AA:BB:CC:00:00:AA", nil
+	}
+	info := fasInfo{ClientIP: "10.0.1.5", ClientMAC: "AA:BB:CC:00:00:AA"}
+	if err := s.checkNeighbor(info); err != nil {
+		t.Fatalf("لازم ينجح بعد المحاولات: %v", err)
+	}
+	if calls != 3 {
+		t.Fatalf("عدد المحاولات %d", calls)
+	}
+}

@@ -23,6 +23,7 @@ func testServer(t *testing.T) *Server {
 	if err := os.WriteFile(stub, []byte(script), 0o755); err != nil {
 		t.Fatalf("stub: %v", err)
 	}
+	neighRetryGap = 0 // الاختبارات مش محتاجة تستنى
 	srv := &Server{store: st, nds: &NDS{Path: stub}, token: "t", version: "test", faskey: "k3y"}
 	testCallsDir[srv] = dir
 	return srv

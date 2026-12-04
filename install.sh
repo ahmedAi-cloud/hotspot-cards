@@ -140,7 +140,8 @@ set opennds.@opennds[0].faspath='/fas'
 set opennds.@opennds[0].fas_secure_enabled='1'
 set opennds.@opennds[0].faskey='$FASKEY'
 set opennds.@opennds[0].auto_run='1'
-set opennds.@opennds[0].login_option_enabled='1'
+set opennds.@opennds[0].allow_preemptive_authentication='1'
+set opennds.@opennds[0].login_option_enabled='0'
 set opennds.@opennds[0].gatewayfqdn=''
 commit opennds
 EOF

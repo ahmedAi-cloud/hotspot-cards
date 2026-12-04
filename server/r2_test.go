@@ -267,7 +267,7 @@ func TestNeighborRetriesBeforeRefusing(t *testing.T) {
 func TestCustomCarriesAllLimits(t *testing.T) {
 	sess := Session{RateUp: 2048, RateDown: 10240, QuotaUpKB: 1048576, QuotaDnKB: 1048576, LimitSec: 3600}
 	got := customField(sess, "09109164")
-	want := "hc1|09109164|2048|10240|1048576|1048576|60"
+	want := "hc1|09109164|2048|10240|1048576|1048576|3600" // مدة الجلسة بالثواني
 	if got != want {
 		t.Fatalf("custom=%q متوقع %q", got, want)
 	}

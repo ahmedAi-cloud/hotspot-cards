@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -22,11 +23,14 @@ upload_rate=0
 download_rate=0
 upload_quota=0
 download_quota=0
-set -- "auth_client" "AA:BB:CC:00:00:01" "http%3A%2F%2Fexample.com%2F" "Mozilla" "10.0.0.7" "tok123" "` + custom + `"
+set -- "auth_client" "AA:BB:CC:00:00:01" "http%3A%2F%2Fexample.com%2F" "Mozilla" "10.0.0.7" "tok123" "$HC_TEST"
 . "` + path + `"
 echo "$sessiontimeout $upload_rate $download_rate $upload_quota $download_quota"
 echo "لسه شغال"`
-	out, err := exec.Command("sh", "-c", script).CombinedOutput()
+	cmd := exec.Command("sh", "-c", script)
+	// الـ custom بيمرر من البيئة عشان أي رمز فيه يفضل زي ما هو مش يتفسر بالشل
+	cmd.Env = append(os.Environ(), "HC_TEST="+custom)
+	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("السكربت خرج بخطأ (%v): %s", err, out)
 	}
@@ -47,7 +51,7 @@ func wantLine(t *testing.T, out, want string) {
 func TestBinAuthBase64URLFromRealFAS(t *testing.T) {
 	custom := encodeCustom(customField(Session{RateUp: 2048, RateDown: 10240,
 		QuotaUpKB: 1048576, QuotaDnKB: 1048576, LimitSec: 3600}, "09109164"))
-	wantLine(t, runBinAuth(t, custom), "60 2048 10240 1048576 1048576")
+	wantLine(t, runBinAuth(t, custom), "3600 2048 10240 1048576 1048576")
 }
 
 // نفس الحاجة بعد ما openNDS يعمل url-encode
@@ -82,6 +86,24 @@ func TestCustomRoundTripThroughBinAuth(t *testing.T) {
 	code := "12345678"
 	custom := encodeCustom(customField(sess, code))
 	out := runBinAuth(t, custom)
-	wantLine(t, out, "2 4096 20480 0 2097152") // 90 ثانية بتتقرب لفوق = دقيقتين
+	wantLine(t, out, "90 4096 20480 0 2097152")
 	_ = time.Now()
+}
+
+// كارت قديم مستورد بشرطة (8YAN-PSY9) لازم ياخد حدوده زي الجديد بالظبط
+func TestBinAuthLegacyDashedCodeGetsLimits(t *testing.T) {
+	sess := Session{RateUp: 1024, RateDown: 4096, QuotaUpKB: 0, QuotaDnKB: 524288, LimitSec: 86400}
+	custom := encodeCustom(customField(sess, "8YAN-PSY9"))
+	out := runBinAuth(t, custom)
+	wantLine(t, out, "86400 1024 4096 0 524288")
+	// وكمان الخام زي ما المسار الاحتياطي بيبعته
+	wantLine(t, runBinAuth(t, "hc1|8YAN-PSY9|1024|4096|0|524288|86400"), "86400 1024 4096 0 524288")
+}
+
+// الطريقة القديمة اللي بتسقط: أي حاجة مش حروف وأرقام كانت بتترفض
+func TestBinAuthRejectsReallyJunkCode(t *testing.T) {
+	out := runBinAuth(t, "hc1|AB$CD|1024|4096|0|524288|86400")
+	if strings.Contains(out, "86400 1024") {
+		t.Fatalf("كود فيه رموز اتقبل: %q", out)
+	}
 }

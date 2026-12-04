@@ -22,6 +22,9 @@ type Server struct {
 
 	neigh func(string) (string, error)
 
+	orphanMu  sync.Mutex
+	orphanLog map[string]int64
+
 	ticketsMu sync.Mutex
 	tickets   map[string]*fasTicket
 	faskey    string

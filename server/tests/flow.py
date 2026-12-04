@@ -270,6 +270,23 @@ def main():
         check("disabled card blocked", "متوقف" in page, page[:150])
         st, r = api("/api/cards/%s/enable" % codes[2], "POST", {})
         check("enable card", st == 200)
+        # 15b race exploit: POST without following the redirect, wait out the grace,
+        # the session closes, then openNDS authenticates the device anyway.
+        # It must be deauthed, not given free internet on a closed card.
+        orphan_mac = "AA:BB:CC:00:77:01"
+        code4 = codes[4]
+        _bo, _po, to = fas_get(orphan_mac)
+        fas_post(_bo, code4, to)
+        time.sleep(18)  # poll = 5s (الحد الأدنى) × 3 دورات + هامش
+        before = calls().count("DEAUTH " + orphan_mac)
+        stub("addclient", orphan_mac)
+        time.sleep(8)
+        check("orphan client deauthed (race closed)",
+              calls().count("DEAUTH " + orphan_mac) > before, calls()[-200:])
+        st, r = api("/api/active")
+        check("orphan mac not in active list",
+              all(a["mac"] != orphan_mac for a in r["active"]), r["active"])
+
         # 16 import old codes
         st, r = api("/api/cards/import", "POST", {"profile_id": pfast, "codes": ["8YAN-PSY9", "9K3M-Q7XD", code], "note": "قديم"})
         check("import 2 new + 1 skipped", r["added_count"] == 2 and len(r["skipped"]) == 1, r)

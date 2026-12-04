@@ -70,7 +70,9 @@ else
 	HC_DNQ=$(printf '%s' "$HC_DEC" | cut -d'|' -f6)
 	HC_SESS=$(printf '%s' "$HC_DEC" | cut -d'|' -f7)
 
-	case "$HC_CODE" in
+	# الكروت القديمة المستوردة بتيجي بشرطة (8YAN-PSY9)، فبنشيل الشرطة قبل الفحص
+	HC_CODE_CHECK=$(printf '%s' "$HC_CODE" | tr -d '-')
+	case "$HC_CODE_CHECK" in
 	"" | *[!0-9A-Za-z]*)
 		# كود غريب: منسيبش الحدود فاضية بالغلط، بس بنسجل
 		hc_log "custom غير مفهوم: $HC_DEC"

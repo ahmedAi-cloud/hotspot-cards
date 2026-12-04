@@ -426,14 +426,21 @@ func (s *Server) clearFailures(ip string) {
 }
 
 // customField: البيانات اللي بتوصل BinAuth مع الجلسة
+// customField: البيانات اللي بتروح لـ BinAuth مع الجلسة.
+// الترتيب: الكود، الرفع، التحميل، quota الرفع، quota التحميل، مدة الجلسة **بالثواني**.
+//
+// الوحدة بالثواني مش بالدقايق: المسار اللي بيشتغل فعلاً في openNDS 11 مع FAS
+// هو do_binauth في http_microhttpd.c (سطر 627 و695-712)، بياخد الرقم زي ما هو
+// ويحطه في client->session_end = session_start + seconds. مسار الضرب في 60
+// (auth.c سطر 480) بيقرا من ملف cid بتاع ThemeSpec، وإحنا مش بنستخدم ThemeSpec
+// فمفيش cidfile أصلاً. التفاصيل والمراجع في docs/INSTALL-AR.md.
 func customField(sess Session, code string) string {
-	// الترتيب: الكود، الرفع، التحميل، quota الرفع، quota التحميل، مدة الجلسة بالدقايق
-	sessionMin := int(sess.LimitSec / 60)
-	if sess.LimitSec > 0 && sess.LimitSec%60 != 0 {
-		sessionMin++
+	secs := sess.LimitSec
+	if secs < 0 {
+		secs = 0
 	}
 	return fmt.Sprintf("hc1|%s|%d|%d|%d|%d|%d", code, sess.RateUp, sess.RateDown,
-		sess.QuotaUpKB, sess.QuotaDnKB, sessionMin)
+		sess.QuotaUpKB, sess.QuotaDnKB, secs)
 }
 
 func (s *Server) handleFASLogin(w http.ResponseWriter, r *http.Request) {

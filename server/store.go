@@ -758,6 +758,11 @@ func (s *Store) ApplyUsage(sessionID string, rawSec, rawBytes int64, now int64) 
 		}
 	}
 	ex := false
+	// ضمان من عندنا: لو openNDS ادانا وقت أطول من المفروض (مسار الـ cidfile بيضرب
+	// في 60)، إحنا بنقفل عند حد الجلسة الحقيقي. مدة الجلسة في الجلسة نفسها.
+	if ss.LimitSec > 0 && ss.LastSec >= ss.LimitSec {
+		ex = true
+	}
 	if p.UptimeMin > 0 && c.UsedSec >= int64(p.UptimeMin)*60 {
 		ex = true
 	}

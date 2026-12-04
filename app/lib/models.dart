@@ -280,3 +280,81 @@ String humanSince(int epochSeconds) {
   String two(int n) => n.toString().padLeft(2, '0');
   return '${d.day}/${d.month} ${two(d.hour)}:${two(d.minute)}';
 }
+
+/// ملف أو مجلد على الراوتر
+class RemoteFile {
+  final String name;
+  final String path;
+  final bool dir;
+  final int size;
+  final int mtime;
+  final String mode;
+  const RemoteFile(this.name, this.path, this.dir, this.size, this.mtime, this.mode);
+
+  factory RemoteFile.fromJson(Map<String, dynamic> j) => RemoteFile(
+        (j['name'] ?? '').toString(),
+        (j['path'] ?? '').toString(),
+        j['dir'] == true,
+        (j['size'] as num?)?.toInt() ?? 0,
+        (j['mtime'] as num?)?.toInt() ?? 0,
+        (j['mode'] ?? '').toString(),
+      );
+
+  String get sizeLabel => dir ? '' : humanBytes(size);
+}
+
+class FileListing {
+  final String path;
+  final String parent;
+  final List<RemoteFile> entries;
+  const FileListing(this.path, this.parent, this.entries);
+}
+
+class ExecResult {
+  final int code;
+  final String output;
+  final bool truncated;
+  final String note;
+  const ExecResult(this.code, this.output, this.truncated, this.note);
+}
+
+class PortalDesign {
+  final String login;
+  final String status;
+  final String prices;
+  final String defLogin;
+  final String defStatus;
+  final String defPrices;
+  final List<String> vars;
+  const PortalDesign(this.login, this.status, this.prices, this.defLogin, this.defStatus,
+      this.defPrices, this.vars);
+}
+
+/// ميجا → كيلوبت/ث (1024 كيلو = 1 ميجا)
+int mbpsToKbps(String text) {
+  final v = double.tryParse(text.trim().replaceAll(',', '.')) ?? 0;
+  return (v * 1024).round();
+}
+
+/// كيلوبت/ث → نص ميجا من غير أصفار زيادة
+String kbpsToMbpsText(int kbps) {
+  if (kbps <= 0) return '0';
+  final v = kbps / 1024.0;
+  if (v == v.roundToDouble()) return '${v.round()}';
+  return v.toStringAsFixed(1);
+}
+
+/// أيام → دقايق (اليوم 24 ساعة)
+int daysToMin(String text) {
+  final v = double.tryParse(text.trim().replaceAll(',', '.')) ?? 0;
+  return (v * 1440).round();
+}
+
+/// دقايق → نص أيام
+String minToDaysText(int min) {
+  if (min <= 0) return '0';
+  final v = min / 1440.0;
+  if (v == v.roundToDouble()) return '${v.round()}';
+  return v.toStringAsFixed(1);
+}
+

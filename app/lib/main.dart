@@ -5,6 +5,9 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import 'api.dart';
+import 'files_screen.dart';
+import 'portal_screen.dart';
+import 'terminal_screen.dart';
 import 'models.dart';
 import 'secrets.dart';
 import 'sheet.dart';
@@ -268,7 +271,16 @@ class _ShellState extends State<Shell> {
   bool _online = false;
   Timer? _timer;
 
-  static const _tabs = ['المتصلين', 'الكروت', 'البروفايلات', 'توليد كروت', 'الإعدادات'];
+  static const _tabs = [
+    'المتصلين',
+    'الكروت',
+    'البروفايلات',
+    'توليد كروت',
+    'تصميم البوابة',
+    'الملفات',
+    'الطرفية',
+    'الإعدادات',
+  ];
 
   @override
   void initState() {
@@ -297,6 +309,50 @@ class _ShellState extends State<Shell> {
     }
   }
 
+  Future<void> _showHealth() async {
+    Map<String, dynamic> d;
+    try {
+      d = await _api.system();
+    } catch (e) {
+      _toast('مش قادر أقرا حالة الراوتر: $e', error: true);
+      return;
+    }
+    if (!mounted) return;
+    final svc = ((d['services'] ?? {}) as Map).cast<String, dynamic>();
+    final up = (d['uptime_sec'] as num?)?.toInt() ?? 0;
+    final memTotal = (d['mem_total_kb'] as num?)?.toInt() ?? 0;
+    final memAvail = (d['mem_avail_kb'] as num?)?.toInt() ?? 0;
+    final diskTotal = (d['disk_total'] as num?)?.toInt() ?? 0;
+    final diskFree = (d['disk_free'] as num?)?.toInt() ?? 0;
+    String line(String k, String v) => '$k: $v';
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('صحة الراوتر'),
+        content: SizedBox(
+          width: 460,
+          child: SelectableText(
+            [
+              line('النسخة', '${d['version']}'),
+              line('شغال من', humanDuration(up)),
+              line('الحمل', '${d['load']}'),
+              line('الحرارة', '${d['temp_c']} °C'),
+              line('الذاكرة', 'فاضي ${humanBytes(memAvail * 1024)} من ${humanBytes(memTotal * 1024)}'),
+              line('التخزين', 'فاضي ${humanBytes(diskFree)} من ${humanBytes(diskTotal)}'),
+              line('openNDS', '${svc['opennds']}'),
+              line('dnsmasq', '${svc['dnsmasq']}'),
+              line('خدمة الكروت', '${svc['hotspotd']}'),
+            ].join('\n'),
+            style: const TextStyle(fontFamily: 'Consolas', fontSize: 13, height: 1.6),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('تمام')),
+        ],
+      ),
+    );
+  }
+
   void _toast(String msg, {bool error = false}) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -321,6 +377,9 @@ class _ShellState extends State<Shell> {
                 CardsScreen(api: _api, toast: _toast, onChanged: _refreshStats),
                 ProfilesScreen(api: _api, toast: _toast, onChanged: _refreshStats),
                 VouchersScreen(api: _api, toast: _toast, onChanged: _refreshStats),
+                PortalScreen(api: _api, toast: _toast),
+                FilesScreen(api: _api, toast: _toast),
+                TerminalScreen(api: _api, toast: _toast),
                 SettingsScreen(
                   api: _api,
                   toast: _toast,
@@ -381,6 +440,12 @@ class _ShellState extends State<Shell> {
             ]),
           ),
           const Spacer(),
+          IconButton(
+            tooltip: 'صحة الراوتر',
+            onPressed: _showHealth,
+            icon: const Icon(Icons.monitor_heart_outlined, color: Colors.white, size: 18),
+          ),
+          const SizedBox(width: 4),
           _statPill('كروت', '${_stats.total}'),
           const SizedBox(width: 8),
           _statPill('متصل', '${_stats.online}'),
@@ -408,7 +473,9 @@ class _ShellState extends State<Shell> {
     return Container(
       color: const Color(0xFFDBE2EA),
       padding: const EdgeInsets.symmetric(horizontal: 12),
-      child: Row(
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
         children: List.generate(_tabs.length, (i) {
           final active = _tab == i;
           return GestureDetector(
@@ -434,6 +501,7 @@ class _ShellState extends State<Shell> {
             ),
           );
         }),
+      ),
       ),
     );
   }
@@ -702,6 +770,29 @@ class _CardsScreenState extends State<CardsScreen> {
     ]);
   }
 
+  Future<void> _disableExpired() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('تعطيل الكروت المنتهية'),
+        content: const Text('هيتعطل كل كارت عدّت مدة صلاحيته. الكروت الشغالة مش هتتأثر.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('عطّل')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      final n = await widget.api.disableExpired();
+      widget.toast(n == 0 ? 'مفيش كروت منتهية' : 'اتعطل $n كارت');
+      widget.onChanged();
+      await _load();
+    } catch (e) {
+      widget.toast(e.toString(), error: true);
+    }
+  }
+
   Future<void> _toggle(CardItem c) async {
     try {
       final disable = c.status != 'disabled';
@@ -792,6 +883,12 @@ class _CardsScreenState extends State<CardsScreen> {
             ],
             const Spacer(),
             Text('$_total كارت', style: const TextStyle(fontSize: 13, color: Colors.black54)),
+            const SizedBox(width: 10),
+            OutlinedButton.icon(
+              onPressed: _disableExpired,
+              icon: const Icon(Icons.auto_delete_outlined, size: 16),
+              label: const Text('عطّل المنتهية', style: TextStyle(fontSize: 12.5)),
+            ),
             const SizedBox(width: 10),
             _pager(),
           ]),
@@ -1069,9 +1166,11 @@ class _ProfilesScreenState extends State<ProfilesScreen> {
                             ),
                             _cell('تحميل/رفع', p.speedLabel, 130),
                             _cell('مدة الجلسة',
-                                p.sessionMin > 0 ? humanDuration(p.sessionMin * 60) : 'مفتوح', 120),
+                                p.sessionMin > 0 ? '${minToDaysText(p.sessionMin)} يوم' : 'مفتوح',
+                                110),
                             _cell('حد الوقت',
-                                p.uptimeMin > 0 ? humanDuration(p.uptimeMin * 60) : 'مفتوح', 120),
+                                p.uptimeMin > 0 ? '${minToDaysText(p.uptimeMin)} يوم' : 'مفتوح',
+                                110),
                             _cell('حد البيانات',
                                 p.dataMb > 0 ? '${p.dataMb} ميجا' : 'مفتوح', 110),
                             _cell('الصلاحية',
@@ -1136,10 +1235,10 @@ class _ProfileDialogState extends State<ProfileDialog> {
     super.initState();
     final p = widget.profile;
     _name = TextEditingController(text: p?.name ?? '');
-    _down = TextEditingController(text: p == null ? '10240' : '${p.downKbps}');
-    _up = TextEditingController(text: p == null ? '4096' : '${p.upKbps}');
-    _session = TextEditingController(text: p == null ? '1440' : '${p.sessionMin}');
-    _uptime = TextEditingController(text: p == null ? '1440' : '${p.uptimeMin}');
+    _down = TextEditingController(text: p == null ? '10' : kbpsToMbpsText(p.downKbps));
+    _up = TextEditingController(text: p == null ? '4' : kbpsToMbpsText(p.upKbps));
+    _session = TextEditingController(text: p == null ? '1' : minToDaysText(p.sessionMin));
+    _uptime = TextEditingController(text: p == null ? '1' : minToDaysText(p.uptimeMin));
     _data = TextEditingController(text: p == null ? '1024' : '${p.dataMb}');
     _validity = TextEditingController(text: p == null ? '1' : '${p.validityDays}');
     _shared = TextEditingController(text: p == null ? '1' : '${p.sharedUsers}');
@@ -1156,30 +1255,32 @@ class _ProfileDialogState extends State<ProfileDialog> {
 
   int _n(TextEditingController c) => int.tryParse(c.text.trim()) ?? 0;
 
-  // سقف الأمان: 100 ميجا للعميل الواحد (102400 كيلوبت/ث)
-  static const int maxClientKbps = 102400;
+  // السرعة بتتكتب بالميجا، والسقف 100 ميجا للعميل الواحد
+  static const double maxClientMbps = 100;
+
+  double _mbps(TextEditingController c) =>
+      double.tryParse(c.text.trim().replaceAll(',', '.')) ?? 0;
 
   void _save() {
     if (_name.text.trim().isEmpty) {
       setState(() => _err = 'اسم البروفايل مطلوب');
       return;
     }
-    if (_n(_down) > maxClientKbps || _n(_up) > maxClientKbps) {
-      setState(() => _err =
-          'أقصى سرعة للعميل 100 ميجا (102400 كيلوبت/ث). اكتب 10240 لميجا 10 مثلًا.');
+    if (_mbps(_down) > maxClientMbps || _mbps(_up) > maxClientMbps) {
+      setState(() => _err = 'أقصى سرعة للعميل 100 ميجا. اكتب 10 لميجا 10 مثلًا.');
       return;
     }
-    if (_n(_down) < 0 || _n(_up) < 0) {
+    if (_mbps(_down) < 0 || _mbps(_up) < 0) {
       setState(() => _err = 'السرعة مش ممكن تكون بالسالب');
       return;
     }
     final p = Profile(
       id: widget.profile?.id ?? '',
       name: _name.text.trim(),
-      downKbps: _n(_down),
-      upKbps: _n(_up),
-      sessionMin: _n(_session),
-      uptimeMin: _n(_uptime),
+      downKbps: mbpsToKbps(_down.text),
+      upKbps: mbpsToKbps(_up.text),
+      sessionMin: daysToMin(_session.text),
+      uptimeMin: daysToMin(_uptime.text),
       dataMb: _n(_data),
       validityDays: _n(_validity),
       sharedUsers: _n(_shared) <= 0 ? 1 : _n(_shared),
@@ -1208,14 +1309,14 @@ class _ProfileDialogState extends State<ProfileDialog> {
                   child: TextField(
                       controller: _down,
                       keyboardType: TextInputType.number,
-                      decoration: _dec('سرعة التحميل (كيلوبت/ث)'),
+                      decoration: _dec('سرعة التحميل (ميجا)'),
                       textInputAction: TextInputAction.next)),
               const SizedBox(width: 10),
               Expanded(
                   child: TextField(
                       controller: _up,
                       keyboardType: TextInputType.number,
-                      decoration: _dec('سرعة الرفع (كيلوبت/ث)'),
+                      decoration: _dec('سرعة الرفع (ميجا)'),
                       textInputAction: TextInputAction.next)),
             ]),
             Padding(
@@ -1223,7 +1324,7 @@ class _ProfileDialogState extends State<ProfileDialog> {
               child: Align(
                 alignment: AlignmentDirectional.centerStart,
                 child: Text(
-                  '10240 = 10 ميجا · 20480 = 20 ميجا · أقصى حاجة 102400 (100 ميجا)',
+                  'السرعة بالميجا: 10 = 10 ميجا · أقصى حاجة 100 ميجا للعميل الواحد',
                   style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade600),
                 ),
               ),
@@ -1234,14 +1335,14 @@ class _ProfileDialogState extends State<ProfileDialog> {
                   child: TextField(
                       controller: _session,
                       keyboardType: TextInputType.number,
-                      decoration: _dec('مدة الجلسة (دقيقة)'),
+                      decoration: _dec('مدة الجلسة (يوم)'),
                       textInputAction: TextInputAction.next)),
               const SizedBox(width: 10),
               Expanded(
                   child: TextField(
                       controller: _uptime,
                       keyboardType: TextInputType.number,
-                      decoration: _dec('حد الوقت الكلي (دقيقة)'),
+                      decoration: _dec('حد الوقت الكلي (يوم)'),
                       textInputAction: TextInputAction.next)),
             ]),
             const SizedBox(height: 10),
@@ -1280,7 +1381,7 @@ class _ProfileDialogState extends State<ProfileDialog> {
             const SizedBox(height: 8),
             const Align(
               alignment: Alignment.centerRight,
-              child: Text('أي حد تسيبه 0 = بدون حد',
+              child: Text('أي حد تسيبه 0 = بدون حد · اليوم = 24 ساعة',
                   style: TextStyle(fontSize: 11.5, color: Colors.black45)),
             ),
             if (_err != null)
@@ -1831,6 +1932,48 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
+  Future<void> _restore() async {
+    final ctrl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('استرجاع نسخة احتياطية'),
+        content: SizedBox(
+          width: 520,
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            TextField(
+              controller: ctrl,
+              autofocus: true,
+              decoration: const InputDecoration(
+                labelText: 'مسار ملف النسخة على الكمبيوتر',
+                hintText: r'C:\Users\me\hotspot-backup.json',
+              ),
+            ),
+            const SizedBox(height: 10),
+            const Text(
+              'الاسترجاع بيضيف الباقات والكروت الناقصة بس، ومش بيمسح اللي موجود.',
+              style: TextStyle(fontSize: 12, color: Colors.black54),
+            ),
+          ]),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('استرجع')),
+        ],
+      ),
+    );
+    if (ok != true || ctrl.text.trim().isEmpty) return;
+    try {
+      final text = await File(ctrl.text.trim()).readAsString();
+      final data = (jsonDecode(text) as Map).cast<String, dynamic>();
+      final res = await widget.api.restore(data);
+      widget.toast(
+          'اتضاف ${res['profiles_added']} باقة و${res['cards_added']} كارت (اتخطى ${res['cards_skipped']})');
+    } catch (e) {
+      widget.toast('الاسترجاع فشل: $e', error: true);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Padding(
@@ -1874,6 +2017,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     FilledButton(onPressed: _busy ? null : _test, child: const Text('اختبار الاتصال')),
                     const SizedBox(width: 8),
                     OutlinedButton(onPressed: _backup, child: const Text('نسخة احتياطية')),
+                    const SizedBox(width: 8),
+                    OutlinedButton(onPressed: _restore, child: const Text('استرجاع نسخة')),
                   ]),
                 ]),
               ),

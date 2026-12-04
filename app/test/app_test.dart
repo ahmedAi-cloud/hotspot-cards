@@ -66,6 +66,34 @@ void main() {
     expect(HotspotSettings.fromJson({'card_template': 9}).cardTemplate, 3);
   });
 
+  test('mbps and days conversions', () {
+    expect(mbpsToKbps('10'), 10240);
+    expect(mbpsToKbps('2.5'), 2560);
+    expect(kbpsToMbpsText(10240), '10');
+    expect(kbpsToMbpsText(2560), '2.5');
+    expect(daysToMin('1'), 1440);
+    expect(daysToMin('2.5'), 3600);
+    expect(minToDaysText(1440), '1');
+    expect(minToDaysText(2160), '1.5');
+  });
+
+  test('remote file json', () {
+    final f = RemoteFile.fromJson({
+      'name': 'a.txt',
+      'path': '/root/a.txt',
+      'dir': false,
+      'size': 2048,
+      'mtime': 100,
+      'mode': '-rw-r--r--',
+    });
+    expect(f.name, 'a.txt');
+    expect(f.dir, false);
+    expect(f.sizeLabel, '2 كيلو');
+    final d = RemoteFile.fromJson({'name': 'etc', 'path': '/etc', 'dir': true});
+    expect(d.dir, true);
+    expect(d.sizeLabel, '');
+  });
+
   testWidgets('setup screen asks for device address and token', (tester) async {
     await tester.pumpWidget(MaterialApp(
       home: SetupScreen(

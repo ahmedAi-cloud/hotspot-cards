@@ -1,0 +1,250 @@
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+
+import 'api.dart';
+import 'models.dart';
+
+class PortalScreen extends StatefulWidget {
+  final Api api;
+  final void Function(String msg, {bool error}) toast;
+  const PortalScreen({super.key, required this.api, required this.toast});
+  @override
+  State<PortalScreen> createState() => _PortalScreenState();
+}
+
+class _PortalScreenState extends State<PortalScreen> {
+  final TextEditingController _editor = TextEditingController();
+  PortalDesign? _design;
+  int _page = 0;
+  bool _loading = true;
+  String? _error;
+
+  static const _pages = ['صفحة الدخول', 'صفحة الحالة', 'صفحة الأسعار'];
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void dispose() {
+    _editor.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final d = await widget.api.portal();
+      if (!mounted) return;
+      setState(() {
+        _design = d;
+        _editor.text = _customFor(_page);
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString();
+        _loading = false;
+      });
+    }
+  }
+
+  String _customFor(int i) {
+    final d = _design;
+    if (d == null) return '';
+    if (i == 0) return d.login;
+    if (i == 1) return d.status;
+    return d.prices;
+  }
+
+  String _defaultFor(int i) {
+    final d = _design;
+    if (d == null) return '';
+    if (i == 0) return d.defLogin;
+    if (i == 1) return d.defStatus;
+    return d.defPrices;
+  }
+
+  void _switchPage(int i) {
+    setState(() {
+      _page = i;
+      _editor.text = _customFor(i);
+    });
+  }
+
+
+
+  Future<void> _save() async {
+    final d = _design;
+    if (d == null) return;
+    final text = _editor.text;
+    final login = _page == 0 ? text : d.login;
+    final status = _page == 1 ? text : d.status;
+    final prices = _page == 2 ? text : d.prices;
+    try {
+      await widget.api.savePortal(login: login, status: status, prices: prices);
+      widget.toast('التصميم اتحفظ واتطبق على البوابة');
+      await _load();
+    } catch (e) {
+      widget.toast('مش اتحفظ: $e', error: true);
+    }
+  }
+
+  Future<void> _reset() async {
+    final sure = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('استرجاع التصميم الافتراضي'),
+        content: const Text('هيرجع التصميم الغامق الأحمر لكل الصفحات. متأكد؟'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('لا')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('رجّع')),
+        ],
+      ),
+    );
+    if (sure != true) return;
+    try {
+      await widget.api.resetPortal();
+      widget.toast('رجع التصميم الافتراضي');
+      await _load();
+    } catch (e) {
+      widget.toast('فشل: $e', error: true);
+    }
+  }
+
+  void _copyDefault() {
+    setState(() => _editor.text = _defaultFor(_page));
+    widget.toast('نسخت التصميم الافتراضي — عدّل براحتك واحفظ');
+  }
+
+  void _showVars() {
+    final d = _design;
+    if (d == null) return;
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('المتغيرات اللي تقدر تستخدمها'),
+        content: SizedBox(
+          width: 460,
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text(
+                  'حط أي متغير في التصميم بالشكل {{اسم_المتغير}} وهيتبدل بالقيمة وقت العرض.',
+                  style: TextStyle(fontSize: 12.5),
+                ),
+                const SizedBox(height: 10),
+                ...d.vars.map((v) => Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 2),
+                      child: Text('{{$v}}',
+                          style: const TextStyle(fontFamily: 'Consolas', fontSize: 12.5)),
+                    )),
+                const SizedBox(height: 10),
+                const Text(
+                  'مهم: صفحة الدخول لازم يكون فيها فورم بيروح على /login وفيه حقل اسمه code.',
+                  style: TextStyle(fontSize: 12, color: Colors.red),
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('تمام')),
+        ],
+      ),
+    );
+  }
+
+  void _preview() {
+    var base = widget.api.base.trim();
+    if (!base.startsWith('http')) base = 'http://$base';
+    final url = '$base/fas';
+    if (Platform.isWindows) {
+      Process.start('cmd', ['/c', 'start', '', url]);
+    }
+    widget.toast('فتحت البوابة في المتصفح: $url');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_loading) return const Center(child: CircularProgressIndicator());
+    if (_error != null) {
+      return Center(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Text(_error!, style: const TextStyle(color: Colors.red)),
+          const SizedBox(height: 10),
+          FilledButton(onPressed: _load, child: const Text('جرب تاني')),
+        ]),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.all(14),
+      child: Column(children: [
+        Row(children: [
+          ...List.generate(_pages.length, (i) {
+            final active = _page == i;
+            return Padding(
+              padding: const EdgeInsets.only(left: 6),
+              child: ChoiceChip(
+                label: Text(_pages[i]),
+                selected: active,
+                onSelected: (_) => _switchPage(i),
+              ),
+            );
+          }),
+          const Spacer(),
+          TextButton.icon(
+            onPressed: _showVars,
+            icon: const Icon(Icons.help_outline, size: 16),
+            label: const Text('المتغيرات'),
+          ),
+          TextButton.icon(
+            onPressed: _copyDefault,
+            icon: const Icon(Icons.content_copy, size: 16),
+            label: const Text('انسخ الافتراضي'),
+          ),
+          TextButton.icon(
+            onPressed: _preview,
+            icon: const Icon(Icons.open_in_browser, size: 16),
+            label: const Text('معاينة'),
+          ),
+          const SizedBox(width: 6),
+          OutlinedButton.icon(
+            onPressed: _reset,
+            icon: const Icon(Icons.restore, size: 16),
+            label: const Text('الافتراضي'),
+          ),
+          const SizedBox(width: 6),
+          FilledButton.icon(
+            onPressed: _save,
+            icon: const Icon(Icons.save_outlined, size: 16),
+            label: const Text('حفظ وتطبيق'),
+          ),
+        ]),
+        const SizedBox(height: 10),
+        Expanded(
+          child: TextField(
+            controller: _editor,
+            maxLines: null,
+            expands: true,
+            style: const TextStyle(fontFamily: 'Consolas', fontSize: 12.5),
+            decoration: const InputDecoration(
+              border: OutlineInputBorder(),
+              alignLabelWithHint: true,
+              labelText: 'HTML/CSS الصفحة',
+            ),
+          ),
+        ),
+      ]),
+    );
+  }
+}

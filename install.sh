@@ -22,6 +22,10 @@ die() { printf '\033[1;31m[x]\033[0m %s\n' "$1" >&2; exit 1; }
 fail_gateway() {
 	/etc/init.d/opennds stop >/dev/null 2>&1 || true
 	/etc/init.d/hotspotd stop >/dev/null 2>&1 || true
+	# disable كمان مش بس stop: الاتنين بيتعملهم enable قبل الفحص، فمن غير كده
+	# البوابة الناقصة بترجع تاني لوحدها بعد أي reboot.
+	/etc/init.d/opennds disable >/dev/null 2>&1 || true
+	/etc/init.d/hotspotd disable >/dev/null 2>&1 || true
 	warn "الخدمات اتوقفت (opennds + hotspotd). الشبكة دلوقتي راوتر عادي: مفيش بوابة ومفيش حدود. صلّح السبب اللي فوق وأعد التسطيب، أو شغّل uninstall.sh"
 	die "$1"
 }
@@ -176,24 +180,36 @@ else
 	_pkg_try=""
 	if command -v apk >/dev/null 2>&1; then
 		apk update >/dev/null 2>&1 || true
+		# بننزّل الباكدج الأول قبل أي إزالة: لو الإزالة نجحت والتسطيب فشل، الباكدج
+		# موجود محليًا ونقدر نرجّع dnsmasq من غير ما نحتاج نت أو فهرس شغال.
+		rm -rf /tmp/dnsfix && mkdir -p /tmp/dnsfix
+		apk fetch -o /tmp/dnsfix dnsmasq-full >/dev/null 2>&1 || true
+		apk fetch -o /tmp/dnsfix dnsmasq >/dev/null 2>&1 || true
+		# dnsmasq-full و dnsmasq بيتعارضوا في نفس الملفات، فالإضافة الأول بتفشل
+		# تقريبًا دايمًا — الإزالة بعدين إضافة هي المسار الحقيقي.
+		apk del dnsmasq >/dev/null 2>&1 || true
 		apk add dnsmasq-full >/dev/null 2>&1 || _pkg_try=1
 		if [ "$_pkg_try" = "1" ]; then
-			apk del dnsmasq >/dev/null 2>&1 || true
-			apk add dnsmasq-full >/dev/null 2>&1 || _pkg_try=2
+			apk add --allow-untrusted /tmp/dnsfix/dnsmasq-full*.apk >/dev/null 2>&1 || _pkg_try=2
 		fi
 		if [ "$_pkg_try" = "2" ]; then
-			apk add dnsmasq >/dev/null 2>&1 || true
+			apk add dnsmasq >/dev/null 2>&1 || apk add --allow-untrusted /tmp/dnsfix/dnsmasq-*.apk >/dev/null 2>&1 || true
+			command -v dnsmasq >/dev/null 2>&1 || die "الراوتر بقى من غير dnsmasq: تسطيب dnsmasq-full فشل والرجوع لـ dnsmasq كمان فشل. الشبكة (DNS/DHCP) واقفة. صلّحها من console الراوتر: apk update && apk add dnsmasq (أو opkg install dnsmasq) وبعدين أعد تشغيل install.sh"
 			warn "تسطيب dnsmasq-full فشل — رجّعت dnsmasq العادي عشان الشبكة تفضل شغالة. جرّب: apk update && apk add dnsmasq-full"
 		fi
 	elif command -v opkg >/dev/null 2>&1; then
 		opkg update >/dev/null 2>&1 || true
+		rm -rf /tmp/dnsfix && mkdir -p /tmp/dnsfix
+		opkg download dnsmasq-full -d /tmp/dnsfix >/dev/null 2>&1 || true
+		opkg download dnsmasq -d /tmp/dnsfix >/dev/null 2>&1 || true
+		opkg remove dnsmasq >/dev/null 2>&1 || true
 		opkg install dnsmasq-full >/dev/null 2>&1 || _pkg_try=1
 		if [ "$_pkg_try" = "1" ]; then
-			opkg remove dnsmasq >/dev/null 2>&1 || true
-			opkg install dnsmasq-full >/dev/null 2>&1 || _pkg_try=2
+			opkg install /tmp/dnsfix/dnsmasq-full*.ipk >/dev/null 2>&1 || _pkg_try=2
 		fi
 		if [ "$_pkg_try" = "2" ]; then
-			opkg install dnsmasq >/dev/null 2>&1 || true
+			opkg install dnsmasq >/dev/null 2>&1 || opkg install /tmp/dnsfix/dnsmasq_*.ipk >/dev/null 2>&1 || true
+			command -v dnsmasq >/dev/null 2>&1 || die "الراوتر بقى من غير dnsmasq: تسطيب dnsmasq-full فشل والرجوع لـ dnsmasq كمان فشل. الشبكة (DNS/DHCP) واقفة. صلّحها من console الراوتر: opkg update && opkg install dnsmasq وبعدين أعد تشغيل install.sh"
 			warn "تسطيب dnsmasq-full فشل — رجّعت dnsmasq العادي عشان الشبكة تفضل شغالة. جرّب: opkg update && opkg install dnsmasq-full"
 		fi
 	else
@@ -461,7 +477,7 @@ sleep 3
 # لو openNDS فشل في walledgarden، العملاء بيفضلوا Preauthenticated وبياخدوا
 # إنترنت كامل — يعني الكروت كلها بلا معنى. بنوقف ونقول السبب بدل ما نسيبها مفتوحة.
 if logread 2>/dev/null | tail -300 | grep -qE "Unable to configure walledgarden|Dnsmasq reload failed"; then
-	die "openNDS فشل في إعداد walledgarden (شوف: logread | grep -i walledgarden). من غيرها العملاء بياخدوا إنترنت قبل تسجيل الكارت. اتأكد إن dnsmasq-full مسطّب: apk info -e dnsmasq-full && dnsmasq --version | grep nftset — وبعدين /etc/init.d/opennds restart"
+	fail_gateway "openNDS فشل في إعداد walledgarden (شوف: logread | grep -i walledgarden). من غيرها العملاء بياخدوا إنترنت قبل تسجيل الكارت. اتأكد إن dnsmasq-full مسطّب: apk info -e dnsmasq-full && dnsmasq --version | grep nftset — وبعدين /etc/init.d/opennds restart"
 fi
 say "walledgarden اتظبط — البوابة بتمنع غير المسجلين ✓"
 
@@ -497,11 +513,15 @@ if [ -n "$NF" ]; then
 	nft list chain "$NF" nds_filter ndsNET 2>/dev/null | grep -q "reject" || fail_gateway "ndsNET مفيهاش قاعدة رفض في الآخر — يعني عميل مش مسجل بياخد إنترنت كامل. شوف: nft list chain $NF nds_filter ndsNET"
 	nft list chain "$NF" nds_filter ndsRTR 2>/dev/null | grep -q "$FAS_PORT" || fail_gateway "البورت $FAS_PORT (صفحة الدخول) مش مسموح من العميل للراوتر — الموبايل هيقول ERR_CONNECTION_REFUSED. شوف: nft list chain $NF nds_filter ndsRTR وتأكد: uci get opennds.@opennds[0].users_to_router"
 	# openNDS بيضيف أساسيات users_to_router لوحده (udp 53/67 وtcp 22/443) قبل قواعدنا —
-	# create_client_ruleset في libopennds.sh:1777 (10.3.1) و:1968 (11.2.0). بنتأكد إنها
+	# create_client_ruleset في libopennds.sh (أرقام السطور بتتغير بين النسخ، فبنسمي الدالة). بنتأكد إنها
 	# وصلت فعلًا لـ ndsRTR، لأن السلسلة آخرها رفض: من غيرها SSH/DNS/DHCP على الراوتر بيتقفلوا.
+	# كل بورت لازم يكون عليه قاعدة accept فعلية: grep على "dport 22" لوحده بيعدّي
+	# حتى لو القاعدة drop/reject لنفس البورت. 11.x بتحط tcp 53 كمان، فبنقبل أي
+	# بروتوكول على 53.
+	_chain="$(nft list chain "$NF" nds_filter ndsRTR 2>/dev/null)"
 	_missing=""
 	for _p in 22 53 67 443; do
-		nft list chain "$NF" nds_filter ndsRTR 2>/dev/null | grep -q "dport $_p " || _missing="$_missing $_p"
+		printf '%s\n' "$_chain" | grep "dport $_p " | grep -q "accept" || _missing="$_missing $_p"
 	done
 	[ -z "$_missing" ] || warn "السماح الأساسي مش ظاهر في ndsRTR:$_missing — لو SSH أو DNS أو DHCP على الراوتر اتقفلوا، ده السبب. شوف: nft list chain $NF nds_filter ndsRTR"
 	say "قواعد البوابة في nft ($NF nds_filter): ndsNET آخرها رفض، والبورت $FAS_PORT مسموح للراوتر ✓"

@@ -312,6 +312,47 @@ def main():
         check("save settings", st == 200 and r["settings"]["net_name"] == "شبكة النور")
         b2, page, _t2 = fas_get("AA:BB:CC:DD:EE:05")
         check("fas shows net name", "شبكة النور" in page)
+        # 18ب صفحات البوابة الجديدة + الملفات + الطرفية + تصميم البوابة
+        try:
+            with urllib.request.urlopen(FAS + "/prices", timeout=10) as r:
+                prices_page = r.read().decode()
+            check("prices page", "الباقات" in prices_page and "السعر" in prices_page)
+            with urllib.request.urlopen(FAS + "/status", timeout=10) as r:
+                status_page = r.read().decode()
+            check("status page needs a code or a session", "كود الكارت" in status_page)
+        except Exception as e:
+            check("prices/status pages", False, e)
+        st, r = api("/api/exec", "POST", {"cmd": "echo مرحبا"})
+        check("exec runs a command", st == 200 and "مرحبا" in r.get("output", "") and r.get("code") == 0, r)
+        st, r = api("/api/exec", "POST", {"cmd": "exit 7"})
+        check("exec returns exit code", st == 200 and r.get("code") == 7, r)
+        fdir = "/tmp/stub/files"
+        os.makedirs(fdir, exist_ok=True)
+        with open(os.path.join(fdir, "hello.txt"), "w") as f:
+            f.write("router file")
+        st, r = api("/api/files?path=" + urllib.parse.quote(fdir))
+        check("files list", st == 200 and any(e["name"] == "hello.txt" for e in r.get("entries", [])), r)
+        st, r = api("/api/files/mkdir", "POST", {"path": fdir + "/sub"})
+        check("files mkdir", st == 200 and os.path.isdir(fdir + "/sub"), r)
+        st, r = api("/api/files/delete", "POST", {"path": fdir + "/sub"})
+        check("files delete empty dir", st == 200 and not os.path.exists(fdir + "/sub"), r)
+        st, r = api("/api/files/mkdir", "POST", {"path": "/proc/self/nope"})
+        check("files refuse writing in /proc", st == 400, st)
+        st, r = api("/api/system")
+        check("system health", st == 200 and "services" in r, r)
+        st, r = api("/api/portal")
+        check("portal defaults present", st == 200 and 'name="code"' in r["defaults"]["login"], st)
+        st, r = api("/api/portal", "PUT", {"login": "<html>no form</html>"})
+        check("portal rejects login page without code field", st == 400, st)
+        st, r = api("/api/portal", "PUT",
+                    {"login": '<html><form action="/login"><input name="code"></form>{{net}}</html>'})
+        check("portal saves custom login", st == 200, r)
+        b2, page, _t3 = fas_get("AA:BB:CC:DD:EE:06")
+        check("custom login served", "no form" not in page and "شبكة النور" in page)
+        st, r = api("/api/portal/reset", "POST", {})
+        check("portal reset", st == 200, r)
+        st, r = api("/api/cards/disable-expired", "POST", {})
+        check("disable expired endpoint", st == 200 and "disabled" in r, r)
         # 19 backup
         st, r = api("/api/backup")
         check("backup dump", st == 200 and r["total"] >= 42, r.get("total"))

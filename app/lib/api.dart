@@ -203,4 +203,93 @@ class Api {
       _send('PUT', '/api/settings', body: s.toJson());
 
   Future<Map<String, dynamic>> backup() => _send('GET', '/api/backup');
+
+  Future<Map<String, dynamic>> restore(Map<String, dynamic> data) =>
+      _send('POST', '/api/restore', body: data);
+
+  Future<int> disableExpired() async {
+    final d = await _send('POST', '/api/cards/disable-expired');
+    return (d['disabled'] as num?)?.toInt() ?? 0;
+  }
+
+  Future<Map<String, dynamic>> system() => _send('GET', '/api/system');
+
+  // ---------- الملفات ----------
+
+  Future<FileListing> listFiles(String path) async {
+    final d = await _send('GET', '/api/files', query: {'path': path});
+    final list = (d['entries'] as List?) ?? [];
+    return FileListing(
+      (d['path'] ?? path).toString(),
+      (d['parent'] ?? '').toString(),
+      list.map((e) => RemoteFile.fromJson((e as Map).cast<String, dynamic>())).toList(),
+    );
+  }
+
+  Future<void> makeDir(String path) => _send('POST', '/api/files/mkdir', body: {'path': path});
+
+  Future<void> deletePath(String path) => _send('POST', '/api/files/delete', body: {'path': path});
+
+  Future<void> renamePath(String from, String to) =>
+      _send('POST', '/api/files/rename', body: {'from': from, 'to': to});
+
+  Future<List<int>> downloadFile(String path) async {
+    final uri = _uri('/api/files/download', {'path': path});
+    final res = await http
+        .get(uri, headers: {'X-Token': token})
+        .timeout(const Duration(seconds: 60));
+    if (res.statusCode >= 400) {
+      throw ApiException('التنزيل فشل (${res.statusCode})');
+    }
+    return res.bodyBytes;
+  }
+
+  Future<void> uploadFile(String dir, String name, List<int> bytes) async {
+    final uri = _uri('/api/files/upload', {'path': dir});
+    final req = http.MultipartRequest('POST', uri);
+    req.headers['X-Token'] = token;
+    req.files.add(http.MultipartFile.fromBytes('file', bytes, filename: name));
+    final streamed = await req.send().timeout(const Duration(minutes: 5));
+    final res = await http.Response.fromStream(streamed);
+    Map<String, dynamic> data = {};
+    try {
+      data = (jsonDecode(utf8.decode(res.bodyBytes)) as Map).cast<String, dynamic>();
+    } catch (_) {}
+    if (res.statusCode >= 400 || data['ok'] == false) {
+      throw ApiException((data['error'] ?? 'الرفع فشل (${res.statusCode})').toString());
+    }
+  }
+
+  // ---------- الطرفية ----------
+
+  Future<ExecResult> exec(String cmd, {int timeoutSec = 20}) async {
+    final d = await _send('POST', '/api/exec', body: {'cmd': cmd, 'timeout_sec': timeoutSec});
+    return ExecResult(
+      (d['code'] as num?)?.toInt() ?? 0,
+      (d['output'] ?? '').toString(),
+      d['truncated'] == true,
+      (d['note'] ?? '').toString(),
+    );
+  }
+
+  // ---------- تصميم البوابة ----------
+
+  Future<PortalDesign> portal() async {
+    final d = await _send('GET', '/api/portal');
+    final defs = ((d['defaults'] ?? {}) as Map).cast<String, dynamic>();
+    return PortalDesign(
+      (d['login'] ?? '').toString(),
+      (d['status'] ?? '').toString(),
+      (d['prices'] ?? '').toString(),
+      (defs['login'] ?? '').toString(),
+      (defs['status'] ?? '').toString(),
+      (defs['prices'] ?? '').toString(),
+      ((d['vars'] as List?) ?? []).map((e) => e.toString()).toList(),
+    );
+  }
+
+  Future<void> savePortal({required String login, required String status, required String prices}) =>
+      _send('PUT', '/api/portal', body: {'login': login, 'status': status, 'prices': prices});
+
+  Future<void> resetPortal() => _send('POST', '/api/portal/reset');
 }

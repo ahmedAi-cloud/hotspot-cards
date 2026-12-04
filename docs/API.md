@@ -24,6 +24,29 @@
 | GET | `/api/settings` | إعدادات صفحة الدخول |
 | PUT | `/api/settings` | حفظ `{net_name,phone,note,card_template}` — `card_template` 1/2/3 |
 | GET | `/api/backup` | نسخة كاملة من الكروت والبروفايلات |
+| POST | `/api/restore` | استرجاع نسخة `{profiles:[],cards:[]}` — بيضيف الناقص بس |
+| GET | `/api/system` | صحة الراوتر: التشغيل، الحمل، الحرارة، الذاكرة، التخزين، وحالة الخدمات |
+| POST | `/api/cards/disable-expired` | تعطيل كل كارت عدّت صلاحيته |
+| GET | `/api/files?path=` | قائمة ملفات/مجلدات على الراوتر |
+| GET | `/api/files/download?path=` | تنزيل ملف |
+| POST | `/api/files/upload?path=` | رفع ملف (multipart باسم `file`) |
+| POST | `/api/files/mkdir` | `{path}` |
+| POST | `/api/files/rename` | `{from,to}` |
+| POST | `/api/files/delete` | `{path}` — المجلد لازم يكون فاضي، وممنوع الكتابة في `/proc` و`/sys` و`/dev` |
+| POST | `/api/exec` | تنفيذ أمر `{cmd,timeout_sec}` — بيرجع `{code,output,truncated}` |
+| GET | `/api/portal` | تصميم البوابة الحالي + الافتراضي + أسماء المتغيرات |
+| PUT | `/api/portal` | حفظ `{login,status,prices}` — صفحة الدخول لازم يكون فيها `action="/login"` و`name="code"` |
+| POST | `/api/portal/reset` | رجوع للتصميم الافتراضي |
+
+## صفحات البوابة
+
+- `GET /fas` و `GET /` — صفحة الكود (التصميم الغامق الأحمر).
+- `GET /status` — استهلاك الجهاز: المتبقي من الباقة والوقت، النسبة، الأيام المتبقية. بيقرا الجلسة من MAC الجهاز، وكمان بيقبل `?code=` لكارت مش متصل.
+- `GET /prices` — جدول الباقات والأسعار.
+
+## تصميم البوابة من التطبيق
+
+صفحة الدخول والحالة والأسعار كل واحدة HTML كامل بيتحفظ في قاعدة البيانات، وأي `{{متغير}}` بيتبدل وقت العرض (`{{net}}`, `{{error}}`, `{{usage}}`, `{{rows}}`, `{{code}}`, `{{profile}}`, `{{phone}}` ...). لو صفحة الدخول المخصصة ناقصها حقل `code` أو فورم `/login`، الحفظ بيترفض عشان الدخول ما يقفش، وأي تصميم بايظ بيرجع للافتراضي وقت العرض.
 
 ## صفحة الدخول (openNDS FAS)
 

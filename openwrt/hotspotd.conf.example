@@ -1,0 +1,7 @@
+# /etc/hotspotd/hotspotd.conf
+API_ADDR=":8080"
+FAS_ADDR=":2080"
+DB_PATH="/etc/hotspotd/cards.db.json"
+NDSCTL="/usr/sbin/ndsctl"
+POLL_SECS="20"
+TOKEN="حط_كلمة_السر_هنا"

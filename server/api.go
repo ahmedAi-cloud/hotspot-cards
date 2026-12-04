@@ -1,0 +1,277 @@
+package main
+
+import (
+	"crypto/subtle"
+	"encoding/json"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+type Server struct {
+	store   *Store
+	nds     *NDS
+	token   string
+	version string
+
+	mu       sync.Mutex
+	ndsErr   string
+	attempts map[string][]int64
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeErr(w http.ResponseWriter, code int, msg string) {
+	writeJSON(w, code, map[string]any{"ok": false, "error": msg})
+}
+
+func (s *Server) authOK(r *http.Request) bool {
+	got := r.Header.Get("X-Token")
+	if got == "" {
+		got = r.URL.Query().Get("token")
+	}
+	if got == "" {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(got), []byte(s.token)) == 1
+}
+
+func (s *Server) routesAPI(m *http.ServeMux) {
+	m.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, map[string]any{"ok": true, "version": s.version})
+	})
+
+	guard := func(h http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if !s.authOK(r) {
+				writeErr(w, 401, "كلمة السر غلط")
+				return
+			}
+			h(w, r)
+		}
+	}
+
+	m.HandleFunc("GET /api/ping", guard(s.handlePing))
+	m.HandleFunc("GET /api/stats", guard(s.handleStats))
+
+	m.HandleFunc("GET /api/profiles", guard(s.handleProfilesList))
+	m.HandleFunc("POST /api/profiles", guard(s.handleProfileSave))
+	m.HandleFunc("PUT /api/profiles/{id}", guard(s.handleProfileSave))
+	m.HandleFunc("DELETE /api/profiles/{id}", guard(s.handleProfileDelete))
+
+	m.HandleFunc("GET /api/cards", guard(s.handleCardsList))
+	m.HandleFunc("POST /api/cards/batch", guard(s.handleCardsBatch))
+	m.HandleFunc("POST /api/cards/import", guard(s.handleCardsImport))
+	m.HandleFunc("GET /api/cards/{code}", guard(s.handleCardGet))
+	m.HandleFunc("POST /api/cards/{code}/disable", guard(s.handleCardDisable(true)))
+	m.HandleFunc("POST /api/cards/{code}/enable", guard(s.handleCardDisable(false)))
+	m.HandleFunc("DELETE /api/cards/{code}", guard(s.handleCardDelete))
+
+	m.HandleFunc("GET /api/active", guard(s.handleActive))
+	m.HandleFunc("POST /api/active/{mac}/kick", guard(s.handleKick))
+
+	m.HandleFunc("GET /api/settings", guard(s.handleSettingsGet))
+	m.HandleFunc("PUT /api/settings", guard(s.handleSettingsSave))
+	m.HandleFunc("GET /api/backup", guard(s.handleBackup))
+}
+
+func (s *Server) handlePing(w http.ResponseWriter, r *http.Request) {
+	_, err := s.nds.Clients()
+	ndsOK := err == nil
+	msg := ""
+	if err != nil {
+		msg = err.Error()
+	}
+	writeJSON(w, 200, map[string]any{
+		"ok": true, "version": s.version, "nds_ok": ndsOK, "nds_error": msg,
+		"stats": s.store.Stats(), "settings": s.store.Settings(),
+	})
+}
+
+func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, 200, map[string]any{"ok": true, "stats": s.store.Stats()})
+}
+
+func (s *Server) handleProfilesList(w http.ResponseWriter, r *http.Request) {
+	ps := s.store.Profiles()
+	out := make([]map[string]any, 0, len(ps))
+	for _, p := range ps {
+		out = append(out, map[string]any{"profile": p, "cards": s.store.CardCountByProfile(p.ID)})
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "profiles": out})
+}
+
+func (s *Server) handleProfileSave(w http.ResponseWriter, r *http.Request) {
+	var p Profile
+	if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
+		writeErr(w, 400, "بيانات غلط")
+		return
+	}
+	if id := r.PathValue("id"); id != "" {
+		p.ID = id
+	}
+	saved, err := s.store.UpsertProfile(p)
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "profile": saved})
+}
+
+func (s *Server) handleProfileDelete(w http.ResponseWriter, r *http.Request) {
+	if err := s.store.DeleteProfile(r.PathValue("id")); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true})
+}
+
+func (s *Server) handleCardsList(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	offset, _ := strconv.Atoi(q.Get("offset"))
+	if limit <= 0 {
+		limit = 200
+	}
+	cards, total := s.store.Cards(CardFilter{
+		Q: q.Get("q"), Status: q.Get("status"), Profile: q.Get("profile"),
+		Limit: limit, Offset: offset,
+	})
+	writeJSON(w, 200, map[string]any{"ok": true, "cards": cards, "total": total})
+}
+
+func (s *Server) handleCardsBatch(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		ProfileID string `json:"profile_id"`
+		Count     int    `json:"count"`
+		Batch     string `json:"batch"`
+		Note      string `json:"note"`
+		CodeLen   int    `json:"code_len"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeErr(w, 400, "بيانات غلط")
+		return
+	}
+	codes, err := s.store.GenerateCards(in.ProfileID, in.Count, in.Batch, in.Note, in.CodeLen)
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "codes": codes, "count": len(codes)})
+}
+
+func (s *Server) handleCardsImport(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		ProfileID string   `json:"profile_id"`
+		Codes     []string `json:"codes"`
+		Note      string   `json:"note"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeErr(w, 400, "بيانات غلط")
+		return
+	}
+	added, skipped, err := s.store.ImportCards(in.ProfileID, in.Codes, in.Note)
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "added": added, "skipped": skipped, "added_count": len(added)})
+}
+
+func (s *Server) handleCardGet(w http.ResponseWriter, r *http.Request) {
+	code := r.PathValue("code")
+	c, ok := s.store.Card(code)
+	if !ok {
+		writeErr(w, 404, "الكارت مش موجود")
+		return
+	}
+	views, _ := s.store.Cards(CardFilter{Q: c.Code, Limit: 1})
+	sessions := s.store.SessionsFor(c.Code)
+	writeJSON(w, 200, map[string]any{"ok": true, "card": views, "sessions": sessions})
+}
+
+func (s *Server) handleCardDisable(disabled bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		code := r.PathValue("code")
+		if err := s.store.SetCardDisabled(code, disabled); err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
+		if disabled {
+			for _, sess := range s.store.SessionsFor(code) {
+				_ = s.nds.Deauth(sess.MAC)
+				s.store.CloseSession(sess.ID, time.Now().Unix())
+			}
+		}
+		writeJSON(w, 200, map[string]any{"ok": true})
+	}
+}
+
+func (s *Server) handleCardDelete(w http.ResponseWriter, r *http.Request) {
+	if err := s.store.DeleteCard(r.PathValue("code")); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true})
+}
+
+func (s *Server) handleActive(w http.ResponseWriter, r *http.Request) {
+	type row struct {
+		Session
+		ProfileName string `json:"profile_name"`
+	}
+	out := make([]row, 0, 8)
+	for _, sess := range s.store.ActiveSessions() {
+		name := ""
+		if c, ok := s.store.Card(sess.Code); ok {
+			if p, ok := s.store.Profile(c.ProfileID); ok {
+				name = p.Name
+			}
+		}
+		out = append(out, row{Session: sess, ProfileName: name})
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "active": out, "nds_error": s.ndsErr})
+}
+
+func (s *Server) handleKick(w http.ResponseWriter, r *http.Request) {
+	mac := strings.ToUpper(r.PathValue("mac"))
+	if err := s.nds.Deauth(mac); err != nil {
+		writeErr(w, 502, "القطع فشل: "+err.Error())
+		return
+	}
+	if sess, ok := s.store.ActiveSessionByMAC(mac); ok {
+		s.store.CloseSession(sess.ID, time.Now().Unix())
+	}
+	writeJSON(w, 200, map[string]any{"ok": true})
+}
+
+func (s *Server) handleSettingsGet(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, 200, map[string]any{"ok": true, "settings": s.store.Settings()})
+}
+
+func (s *Server) handleSettingsSave(w http.ResponseWriter, r *http.Request) {
+	var st Settings
+	if err := json.NewDecoder(r.Body).Decode(&st); err != nil {
+		writeErr(w, 400, "بيانات غلط")
+		return
+	}
+	if err := s.store.SetSettings(st); err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "settings": st})
+}
+
+func (s *Server) handleBackup(w http.ResponseWriter, r *http.Request) {
+	cards, total := s.store.Cards(CardFilter{Limit: 100000})
+	writeJSON(w, 200, map[string]any{
+		"ok": true, "version": s.version, "exported_at": time.Now().Unix(),
+		"profiles": s.store.Profiles(), "cards": cards, "total": total,
+	})
+}

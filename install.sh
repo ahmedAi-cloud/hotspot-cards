@@ -1,0 +1,178 @@
+#!/bin/sh
+# تسطيب نظام الكروت (hotspotd + openNDS) على راوتر OpenWrt
+# شغّله على الراوتر نفسه عبر SSH وأنت root:
+#   sh install.sh
+# أو من جهازك:
+#   ssh root@192.168.1.1 'sh -s' < install.sh
+set -e
+
+REPO="ahmedAi-cloud/hotspot-cards"
+BASE="https://github.com/$REPO/releases/latest/download"
+DIR="/etc/hotspotd"
+CONF="$DIR/hotspotd.conf"
+INIT="/etc/init.d/hotspotd"
+PROG="/usr/bin/hotspotd"
+
+say() { printf '\033[1;32m==>\033[0m %s\n' "$1"; }
+warn() { printf '\033[1;33m[!]\033[0m %s\n' "$1"; }
+die() { printf '\033[1;31m[x]\033[0m %s\n' "$1"; exit 1; }
+
+[ "$(id -u)" = "0" ] || die "لازم تشغله وأنت root"
+
+# ---------- 1) معرفة نوع المعالج وتحميل الملف المناسب
+case "$(uname -m)" in
+	x86_64|amd64)  ASSET="hotspotd-linux-amd64" ;;
+	aarch64|arm64) ASSET="hotspotd-linux-arm64" ;;
+	armv7l|armv7)  ASSET="hotspotd-linux-armv7" ;;
+	*) die "معالج غير معروف: $(uname -m)" ;;
+esac
+say "المعالج: $(uname -m) — الملف: $ASSET"
+
+fetch() { # fetch URL OUTFILE
+	if command -v uclient-fetch >/dev/null 2>&1; then
+		uclient-fetch -q -O "$2" "$1"
+	elif command -v wget >/dev/null 2>&1; then
+		wget -q -O "$2" "$1"
+	elif command -v curl >/dev/null 2>&1; then
+		curl -fsSL -o "$2" "$1"
+	else
+		die "مفيش أداة تحميل (uclient-fetch/wget/curl)"
+	fi
+}
+
+SRC="$1"
+if [ -n "$SRC" ] && [ -f "$SRC" ]; then
+	say "بنستخدم الملف اللي معاك: $SRC"
+	install -m 0755 "$SRC" "$PROG"
+else
+	TMP="/tmp/hotspotd.$$"
+	say "بنحمّل البرنامج من GitHub…"
+	fetch "$BASE/$ASSET" "$TMP" || die "التحميل فشل. نزّل $ASSET من صفحة Releases وانقله بـ scp وشغّل: sh install.sh /tmp/$ASSET"
+	[ -s "$TMP" ] || die "الملف نزل فاضي"
+	install -m 0755 "$TMP" "$PROG"
+	rm -f "$TMP"
+fi
+say "البرنامج اتسطب في $PROG"
+
+# ---------- 2) openNDS
+if ! command -v ndsctl >/dev/null 2>&1 && [ ! -x /usr/sbin/ndsctl ]; then
+	say "بنسطّب openNDS…"
+	if command -v apk >/dev/null 2>&1; then
+		apk update >/dev/null 2>&1 || true
+		apk add opennds || die "تسطيب opennds فشل — جرّب: apk update && apk add opennds"
+	elif command -v opkg >/dev/null 2>&1; then
+		opkg update >/dev/null 2>&1 || true
+		opkg install opennds || die "تسطيب opennds فشل — جرّب: opkg update && opkg install opennds"
+	else
+		die "مش لاقي apk ولا opkg"
+	fi
+fi
+NDSCTL_BIN="/usr/sbin/ndsctl"
+[ -x "$NDSCTL_BIN" ] || NDSCTL_BIN="$(command -v ndsctl || echo /usr/sbin/ndsctl)"
+say "openNDS موجود: $NDSCTL_BIN"
+
+# ---------- 3) كلمة السر
+mkdir -p "$DIR"
+if [ -f "$CONF" ]; then
+	. "$CONF"
+	TOKEN="${TOKEN:-}"
+	say "لقيت تسطيب قديم — بنحافظ على الكروت وكلمة السر"
+fi
+if [ -z "${TOKEN:-}" ]; then
+	if [ -x /usr/bin/openssl ]; then
+		TOKEN="$(openssl rand -hex 12)"
+	elif command -v od >/dev/null 2>&1; then
+		TOKEN="$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+	else
+		TOKEN="$(head -c 12 /dev/urandom | md5sum | cut -c1-24)"
+	fi
+fi
+[ -n "$TOKEN" ] || die "مش قادر أولّد كلمة سر"
+
+# ---------- 4) إعدادات الخدمة
+cat > "$CONF" <<EOF
+API_ADDR=":8080"
+FAS_ADDR=":2080"
+DB_PATH="$DIR/cards.db.json"
+NDSCTL="$NDSCTL_BIN"
+POLL_SECS="20"
+TOKEN="$TOKEN"
+EOF
+chmod 600 "$CONF"
+
+install -m 0755 "$(dirname "$0")/openwrt/hotspotd.init" "$INIT" 2>/dev/null || {
+	warn "ملف التشغيل مش جنب السكربت — بنكتبه من الأول"
+	cat > "$INIT" <<'INITEOF'
+#!/bin/sh /etc/rc.common
+START=95
+STOP=10
+USE_PROCD=1
+PROG=/usr/bin/hotspotd
+CONF=/etc/hotspotd/hotspotd.conf
+start_service() {
+	[ -x "$PROG" ] || return 1
+	[ -f "$CONF" ] || return 1
+	. "$CONF"
+	procd_open_instance
+	procd_set_param command "$PROG" -api "${API_ADDR:-:8080}" -fas "${FAS_ADDR:-:2080}" \
+		-db "${DB_PATH:-/etc/hotspotd/cards.db.json}" -ndsctl "${NDSCTL:-/usr/sbin/ndsctl}" \
+		-poll "${POLL_SECS:-20}" -token "$TOKEN"
+	procd_set_param respawn 3600 5 0
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	procd_close_instance
+}
+INITEOF
+	chmod 0755 "$INIT"
+}
+
+# ---------- 5) إعدادات openNDS
+GW_IF="$(uci -q get network.lan.device || uci -q get network.lan.ifname || echo br-lan)"
+FASKEY="$( [ -n "${FASKEY:-}" ] && echo "$FASKEY" || (head -c 8 /dev/urandom | od -An -tx1 | tr -d ' \n') )"
+say "واجهة الشبكة الداخلية: $GW_IF"
+
+uci -q batch <<EOF
+set opennds.@opennds[0].enabled='1'
+set opennds.@opennds[0].gatewayinterface='$GW_IF'
+set opennds.@opennds[0].gatewayname='Hotspot'
+set opennds.@opennds[0].fasport='2080'
+set opennds.@opennds[0].faspath='/fas'
+set opennds.@opennds[0].fas_secure_enabled='1'
+set opennds.@opennds[0].faskey='$FASKEY'
+set opennds.@opennds[0].auto_run='1'
+set opennds.@opennds[0].login_option_enabled='1'
+set opennds.@opennds[0].gatewayfqdn=''
+commit opennds
+EOF
+echo "FASKEY=\"$FASKEY\"" >> "$CONF"
+
+# التسريع لازم يبقى مقفول وإلا السرعة والحدود مش هتتحكم
+uci -q set firewall.@defaults[0].flow_offloading='0'
+uci -q set firewall.@defaults[0].flow_offloading_hw='0'
+uci -q commit firewall
+/etc/init.d/firewall reload >/dev/null 2>&1 || true
+
+# ---------- 6) تشغيل
+/etc/init.d/hotspotd enable
+/etc/init.d/hotspotd restart
+/etc/init.d/opennds enable
+/etc/init.d/opennds restart
+sleep 2
+
+LAN_IP="$(uci -q get network.lan.ipaddr || echo 192.168.1.1)"
+echo
+say "خلصنا ✅"
+cat <<EOF
+
+  عنوان البرنامج في تطبيق ويندوز:
+      http://$LAN_IP:8080
+
+  كلمة السر (انسخها في التطبيق):
+      $TOKEN
+
+  صفحة دخول العميل بقت شغالة على نفس الراوتر.
+  لو حابب تتأكد من الحالة:
+      /etc/init.d/hotspotd status
+      logread | grep hotspotd | tail -20
+
+EOF

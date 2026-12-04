@@ -1,0 +1,1643 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+
+import 'api.dart';
+import 'models.dart';
+import 'sheet.dart';
+
+void main() {
+  runApp(const HotspotApp());
+}
+
+const kBlue = Color(0xFF0B63A8);
+const kDark = Color(0xFF16456E);
+const kBg = Color(0xFFEEF1F5);
+
+class AppConfig {
+  String base;
+  String token;
+  AppConfig({this.base = 'http://192.168.1.1:8080', this.token = ''});
+
+  static File _file() {
+    final dir = File(Platform.resolvedExecutable).parent.path;
+    return File('$dir${Platform.pathSeparator}config.json');
+  }
+
+  static Future<AppConfig> load() async {
+    try {
+      final f = _file();
+      if (await f.exists()) {
+        final j = jsonDecode(await f.readAsString()) as Map<String, dynamic>;
+        return AppConfig(
+          base: (j['base'] ?? 'http://192.168.1.1:8080').toString(),
+          token: (j['token'] ?? '').toString(),
+        );
+      }
+    } catch (_) {}
+    return AppConfig();
+  }
+
+  Future<void> save() async {
+    try {
+      await _file().writeAsString(jsonEncode({'base': base, 'token': token}));
+    } catch (_) {}
+  }
+}
+
+class HotspotApp extends StatefulWidget {
+  const HotspotApp({super.key});
+  @override
+  State<HotspotApp> createState() => _HotspotAppState();
+}
+
+class _HotspotAppState extends State<HotspotApp> {
+  AppConfig? _config;
+
+  @override
+  void initState() {
+    super.initState();
+    AppConfig.load().then((c) => setState(() => _config = c));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = ThemeData(
+      useMaterial3: true,
+      colorScheme: ColorScheme.fromSeed(seedColor: kBlue),
+      scaffoldBackgroundColor: kBg,
+      visualDensity: VisualDensity.compact,
+    );
+    return MaterialApp(
+      title: 'مدير كروت الواي فاي',
+      debugShowCheckedModeBanner: false,
+      theme: theme,
+      builder: (context, child) =>
+          Directionality(textDirection: TextDirection.rtl, child: child ?? const SizedBox()),
+      home: _config == null
+          ? const Scaffold(body: Center(child: CircularProgressIndicator()))
+          : (_config!.token.isEmpty
+              ? SetupScreen(
+                  config: _config!,
+                  onSaved: (c) => setState(() => _config = c),
+                )
+              : Shell(
+                  config: _config!,
+                  onChangeConfig: (c) async {
+                    await c.save();
+                    setState(() => _config = c);
+                  },
+                )),
+    );
+  }
+}
+
+InputDecoration _dec(String label, {String? hint, Widget? suffix}) => InputDecoration(
+      labelText: label,
+      hintText: hint,
+      isDense: true,
+      suffixIcon: suffix,
+      border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+    );
+
+class SetupScreen extends StatefulWidget {
+  final AppConfig config;
+  final ValueChanged<AppConfig> onSaved;
+  const SetupScreen({super.key, required this.config, required this.onSaved});
+  @override
+  State<SetupScreen> createState() => _SetupScreenState();
+}
+
+class _SetupScreenState extends State<SetupScreen> {
+  late final TextEditingController _base = TextEditingController(text: widget.config.base);
+  late final TextEditingController _token = TextEditingController(text: widget.config.token);
+  String? _error;
+  bool _busy = false;
+
+  Future<void> _connect() async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final api = Api(base: _base.text, token: _token.text);
+      final p = await api.ping();
+      final c = AppConfig(base: _base.text, token: _token.text);
+      await c.save();
+      if (!mounted) return;
+      widget.onSaved(c);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('اتصلنا بالجهاز (نسخة ${p.version})')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _error = e.toString());
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 460),
+            child: Card(
+              elevation: 3,
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Text('مدير كروت الواي فاي',
+                        style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: kDark)),
+                    const SizedBox(height: 6),
+                    const Text('اكتب عنوان الجهاز وكلمة السر اللي ظهرتلك في التسطيب',
+                        style: TextStyle(fontSize: 13, color: Colors.black54)),
+                    const SizedBox(height: 20),
+                    TextField(
+                      controller: _base,
+                      decoration: _dec('عنوان الجهاز', hint: '192.168.1.1'),
+                      textInputAction: TextInputAction.next,
+                      autofocus: true,
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _token,
+                      decoration: _dec('كلمة السر'),
+                      obscureText: true,
+                      textInputAction: TextInputAction.done,
+                      onSubmitted: (_) => _connect(),
+                    ),
+                    if (_error != null) ...[
+                      const SizedBox(height: 12),
+                      Text(_error!, style: const TextStyle(color: Colors.red, fontSize: 13)),
+                    ],
+                    const SizedBox(height: 18),
+                    FilledButton(
+                      onPressed: _busy ? null : _connect,
+                      style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(vertical: 16)),
+                      child: _busy
+                          ? const SizedBox(
+                              height: 18, width: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                          : const Text('اتصال'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class Shell extends StatefulWidget {
+  final AppConfig config;
+  final ValueChanged<AppConfig> onChangeConfig;
+  const Shell({super.key, required this.config, required this.onChangeConfig});
+  @override
+  State<Shell> createState() => _ShellState();
+}
+
+class _ShellState extends State<Shell> {
+  late Api _api = Api(base: widget.config.base, token: widget.config.token);
+  int _tab = 0;
+  Stats _stats = const Stats();
+  bool _online = false;
+  Timer? _timer;
+
+  static const _tabs = ['المتصلين', 'الكروت', 'البروفايلات', 'توليد كروت', 'الإعدادات'];
+
+  @override
+  void initState() {
+    super.initState();
+    _refreshStats();
+    _timer = Timer.periodic(const Duration(seconds: 15), (_) => _refreshStats());
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _refreshStats() async {
+    try {
+      final p = await _api.ping();
+      if (!mounted) return;
+      setState(() {
+        _stats = p.stats;
+        _online = p.ndsOk;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _online = false);
+    }
+  }
+
+  void _toast(String msg, {bool error = false}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(msg),
+      backgroundColor: error ? Colors.red.shade700 : null,
+      duration: const Duration(seconds: 3),
+    ));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Column(
+        children: [
+          _header(),
+          _tabBar(),
+          Expanded(
+            child: IndexedStack(
+              index: _tab,
+              children: [
+                ActiveScreen(api: _api, toast: _toast, onChanged: _refreshStats),
+                CardsScreen(api: _api, toast: _toast, onChanged: _refreshStats),
+                ProfilesScreen(api: _api, toast: _toast, onChanged: _refreshStats),
+                VouchersScreen(api: _api, toast: _toast, onChanged: _refreshStats),
+                SettingsScreen(
+                  api: _api,
+                  toast: _toast,
+                  onChangeConfig: (base, token) {
+                    widget.onChangeConfig(AppConfig(base: base, token: token));
+                    setState(() => _api = Api(base: base, token: token));
+                    _refreshStats();
+                  },
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _header() {
+    return Container(
+      height: 58,
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(colors: [Color(0xFF16456E), Color(0xFF0F3453)]),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 30,
+            height: 30,
+            decoration: BoxDecoration(color: const Color(0xFF2EA3FF), borderRadius: BorderRadius.circular(8)),
+            alignment: Alignment.center,
+            child: const Text('و', style: TextStyle(fontWeight: FontWeight.w900, color: Color(0xFF06243D))),
+          ),
+          const SizedBox(width: 10),
+          const Text('مدير كروت الواي فاي',
+              style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15)),
+          const SizedBox(width: 14),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: Row(children: [
+              Container(
+                width: 8,
+                height: 8,
+                decoration: BoxDecoration(
+                  color: _online ? const Color(0xFF3DDC84) : Colors.orangeAccent,
+                  shape: BoxShape.circle,
+                ),
+              ),
+              const SizedBox(width: 7),
+              Text(widget.config.base,
+                  style: const TextStyle(color: Color(0xFFD6E8F7), fontSize: 12)),
+            ]),
+          ),
+          const Spacer(),
+          _statPill('كروت', '${_stats.total}'),
+          const SizedBox(width: 8),
+          _statPill('متصل', '${_stats.online}'),
+          const SizedBox(width: 8),
+          _statPill('جديد', '${_stats.newCards}'),
+        ],
+      ),
+    );
+  }
+
+  Widget _statPill(String k, String v) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: 0.10),
+          borderRadius: BorderRadius.circular(9),
+        ),
+        child: Row(children: [
+          Text(v, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14)),
+          const SizedBox(width: 6),
+          Text(k, style: const TextStyle(color: Color(0xFFB9D3E8), fontSize: 11.5)),
+        ]),
+      );
+
+  Widget _tabBar() {
+    return Container(
+      color: const Color(0xFFDBE2EA),
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      child: Row(
+        children: List.generate(_tabs.length, (i) {
+          final active = _tab == i;
+          return GestureDetector(
+            onTap: () => setState(() => _tab = i),
+            child: Container(
+              margin: const EdgeInsets.only(top: 6, left: 3),
+              padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 10),
+              decoration: BoxDecoration(
+                color: active ? Colors.white : const Color(0xFFCFD9E4),
+                borderRadius: const BorderRadius.vertical(top: Radius.circular(8)),
+                border: active
+                    ? const Border(bottom: BorderSide(color: kBlue, width: 3))
+                    : null,
+              ),
+              child: Text(
+                _tabs[i],
+                style: TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.bold,
+                  color: active ? kBlue : const Color(0xFF40556B),
+                ),
+              ),
+            ),
+          );
+        }),
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------- ACTIVE
+
+class ActiveScreen extends StatefulWidget {
+  final Api api;
+  final void Function(String, {bool error}) toast;
+  final VoidCallback onChanged;
+  const ActiveScreen({super.key, required this.api, required this.toast, required this.onChanged});
+  @override
+  State<ActiveScreen> createState() => _ActiveScreenState();
+}
+
+class _ActiveScreenState extends State<ActiveScreen> {
+  List<ActiveItem> _items = [];
+  bool _loading = true;
+  String? _error;
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+    _timer = Timer.periodic(const Duration(seconds: 10), (_) => _load(silent: true));
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _load({bool silent = false}) async {
+    if (!silent) setState(() => _loading = true);
+    try {
+      final items = await widget.api.active();
+      if (!mounted) return;
+      setState(() {
+        _items = items;
+        _error = null;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString();
+        _loading = false;
+      });
+    }
+  }
+
+  Future<void> _kick(ActiveItem it) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('قطع الاتصال'),
+        content: Text('تقطع ${it.mac} عن الإنترنت؟'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('اقطع'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await widget.api.kick(it.mac);
+      widget.toast('تم قطع ${it.mac}');
+      widget.onChanged();
+      await _load(silent: true);
+    } catch (e) {
+      widget.toast(e.toString(), error: true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(children: [
+            FilledButton.icon(
+              onPressed: () => _load(),
+              icon: const Icon(Icons.refresh, size: 18),
+              label: const Text('تحديث'),
+            ),
+            const SizedBox(width: 10),
+            Text('${_items.length} متصل الآن',
+                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: kDark)),
+            const Spacer(),
+            const Text('بيتحدث كل 10 ثواني', style: TextStyle(fontSize: 12, color: Colors.black45)),
+          ]),
+          const SizedBox(height: 10),
+          if (_error != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Text(_error!, style: const TextStyle(color: Colors.red, fontSize: 13)),
+            ),
+          Expanded(
+            child: _loading
+                ? const Center(child: CircularProgressIndicator())
+                : _items.isEmpty
+                    ? const Center(
+                        child: Text('مفيش حد متصل دلوقتي',
+                            style: TextStyle(color: Colors.black45, fontSize: 15)))
+                    : ListView.separated(
+                        itemCount: _items.length,
+                        separatorBuilder: (_, __) => const SizedBox(height: 8),
+                        itemBuilder: (ctx, i) {
+                          final it = _items[i];
+                          final elapsed = DateTime.now().millisecondsSinceEpoch ~/ 1000 - it.start;
+                          return Card(
+                            elevation: 0,
+                            shape: RoundedRectangleBorder(
+                              side: const BorderSide(color: Color(0xFFDDE5EE)),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                              child: Row(children: [
+                                const Icon(Icons.wifi, color: Color(0xFF177A45), size: 20),
+                                const SizedBox(width: 10),
+                                SizedBox(
+                                  width: 130,
+                                  child: Text(it.code,
+                                      style: const TextStyle(
+                                          fontFamily: 'monospace',
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 15)),
+                                ),
+                                SizedBox(
+                                    width: 150,
+                                    child: Text(it.profileName,
+                                        style: const TextStyle(fontSize: 13))),
+                                SizedBox(
+                                  width: 165,
+                                  child: Text(it.mac,
+                                      style: const TextStyle(
+                                          fontFamily: 'monospace',
+                                          fontSize: 12.5,
+                                          color: Colors.black54)),
+                                ),
+                                SizedBox(
+                                  width: 120,
+                                  child: Text(it.ip,
+                                      style: const TextStyle(
+                                          fontFamily: 'monospace',
+                                          fontSize: 12.5,
+                                          color: Colors.black54)),
+                                ),
+                                SizedBox(
+                                  width: 140,
+                                  child: Text(humanDuration(elapsed),
+                                      style: const TextStyle(fontSize: 13)),
+                                ),
+                                const Spacer(),
+                                TextButton(
+                                  onPressed: () => _kick(it),
+                                  style: TextButton.styleFrom(foregroundColor: Colors.red.shade700),
+                                  child: const Text('قطع'),
+                                ),
+                              ]),
+                            ),
+                          );
+                        },
+                      ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------- CARDS
+
+class CardsScreen extends StatefulWidget {
+  final Api api;
+  final void Function(String, {bool error}) toast;
+  final VoidCallback onChanged;
+  const CardsScreen({super.key, required this.api, required this.toast, required this.onChanged});
+  @override
+  State<CardsScreen> createState() => _CardsScreenState();
+}
+
+class _CardsScreenState extends State<CardsScreen> {
+  final TextEditingController _q = TextEditingController();
+  String _status = 'all';
+  List<CardItem> _cards = [];
+  int _total = 0;
+  bool _loading = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() => _loading = true);
+    try {
+      final cards = await widget.api.cards(q: _q.text.trim(), status: _status);
+      final total = await widget.api.cardsTotal(q: _q.text.trim(), status: _status);
+      if (!mounted) return;
+      setState(() {
+        _cards = cards;
+        _total = total;
+        _error = null;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString();
+        _loading = false;
+      });
+    }
+  }
+
+  Future<void> _toggle(CardItem c) async {
+    try {
+      final disable = c.status != 'disabled';
+      await widget.api.setCardDisabled(c.code, disable);
+      widget.toast(disable ? 'تم تعطيل ${c.code}' : 'تم تفعيل ${c.code}');
+      widget.onChanged();
+      await _load();
+    } catch (e) {
+      widget.toast(e.toString(), error: true);
+    }
+  }
+
+  Future<void> _delete(CardItem c) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('حذف كارت'),
+        content: Text('تحذف الكارت ${c.code} خالص؟ اللي اتباع مش هيتعوض.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('احذف'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await widget.api.deleteCard(c.code);
+      widget.toast('اتحذف ${c.code}');
+      widget.onChanged();
+      await _load();
+    } catch (e) {
+      widget.toast(e.toString(), error: true);
+    }
+  }
+
+  Color _statusColor(String s) {
+    switch (s) {
+      case 'active':
+        return const Color(0xFF177A45);
+      case 'used':
+        return const Color(0xFF96601A);
+      case 'expired':
+        return const Color(0xFF96601A);
+      case 'disabled':
+        return const Color(0xFFA12B21);
+      default:
+        return const Color(0xFF54697D);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final filters = {'all': 'الكل', 'new': 'جديد', 'active': 'نشط', 'used': 'خلص', 'disabled': 'معطل'};
+    return Padding(
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(children: [
+            SizedBox(
+              width: 260,
+              child: TextField(
+                controller: _q,
+                decoration: _dec('ابحث بالكود أو الدفعة',
+                    suffix: const Icon(Icons.search, size: 18)),
+                textInputAction: TextInputAction.search,
+                onSubmitted: (_) => _load(),
+              ),
+            ),
+            const SizedBox(width: 10),
+            for (final e in filters.entries) ...[
+              ChoiceChip(
+                label: Text(e.value, style: const TextStyle(fontSize: 12.5)),
+                selected: _status == e.key,
+                onSelected: (_) {
+                  setState(() => _status = e.key);
+                  _load();
+                },
+              ),
+              const SizedBox(width: 6),
+            ],
+            const Spacer(),
+            Text('$_total كارت', style: const TextStyle(fontSize: 13, color: Colors.black54)),
+          ]),
+          const SizedBox(height: 10),
+          if (_error != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Text(_error!, style: const TextStyle(color: Colors.red, fontSize: 13)),
+            ),
+          Expanded(
+            child: _loading
+                ? const Center(child: CircularProgressIndicator())
+                : _cards.isEmpty
+                    ? const Center(
+                        child: Text('مفيش كروت بالبحث ده',
+                            style: TextStyle(color: Colors.black45, fontSize: 15)))
+                    : Card(
+                        elevation: 0,
+                        shape: RoundedRectangleBorder(
+                          side: const BorderSide(color: Color(0xFFDDE5EE)),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Column(children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                            decoration: const BoxDecoration(
+                              color: Color(0xFFF2F6FA),
+                              borderRadius: BorderRadius.vertical(top: Radius.circular(10)),
+                            ),
+                            child: const Row(children: [
+                              SizedBox(width: 120, child: Text('الكود', style: _th)),
+                              SizedBox(width: 150, child: Text('البروفايل', style: _th)),
+                              SizedBox(width: 80, child: Text('الحالة', style: _th)),
+                              SizedBox(width: 110, child: Text('أول استخدام', style: _th)),
+                              SizedBox(width: 110, child: Text('الوقت', style: _th)),
+                              SizedBox(width: 110, child: Text('البيانات', style: _th)),
+                              SizedBox(width: 110, child: Text('المتبقي', style: _th)),
+                              Expanded(child: Text('ملاحظة', style: _th)),
+                            ]),
+                          ),
+                          Expanded(
+                            child: ListView.separated(
+                              itemCount: _cards.length,
+                              separatorBuilder: (_, __) =>
+                                  const Divider(height: 1, color: Color(0xFFEEF2F6)),
+                              itemBuilder: (ctx, i) {
+                                final c = _cards[i];
+                                return Padding(
+                                  padding:
+                                      const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                                  child: Row(children: [
+                                    SizedBox(
+                                      width: 120,
+                                      child: Text(c.code,
+                                          style: const TextStyle(
+                                              fontFamily: 'monospace',
+                                              fontWeight: FontWeight.bold,
+                                              fontSize: 14)),
+                                    ),
+                                    SizedBox(
+                                        width: 150,
+                                        child: Text(c.profileName,
+                                            style: const TextStyle(fontSize: 12.5))),
+                                    SizedBox(
+                                      width: 80,
+                                      child: Container(
+                                        alignment: Alignment.centerRight,
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 9, vertical: 2),
+                                          decoration: BoxDecoration(
+                                            color: _statusColor(c.status).withValues(alpha: 0.12),
+                                            borderRadius: BorderRadius.circular(11),
+                                          ),
+                                          child: Text(c.statusAr,
+                                              style: TextStyle(
+                                                  fontSize: 11.5,
+                                                  fontWeight: FontWeight.bold,
+                                                  color: _statusColor(c.status))),
+                                        ),
+                                      ),
+                                    ),
+                                    SizedBox(
+                                        width: 110,
+                                        child: Text(humanSince(c.firstUsed),
+                                            style: const TextStyle(
+                                                fontSize: 12, color: Colors.black54))),
+                                    SizedBox(
+                                        width: 110,
+                                        child: Text(humanDuration(c.usedSec),
+                                            style: const TextStyle(
+                                                fontFamily: 'monospace', fontSize: 12.5))),
+                                    SizedBox(
+                                        width: 110,
+                                        child: Text(humanBytes(c.usedBytes),
+                                            style: const TextStyle(
+                                                fontFamily: 'monospace', fontSize: 12.5))),
+                                    SizedBox(
+                                        width: 110,
+                                        child: Text(
+                                            c.remainBytes >= 0
+                                                ? humanBytes(c.remainBytes)
+                                                : (c.remainSec >= 0
+                                                    ? humanDuration(c.remainSec)
+                                                    : 'بدون حد'),
+                                            style: const TextStyle(
+                                                fontFamily: 'monospace', fontSize: 12.5)),
+                                      ),
+                                    Expanded(
+                                      child: Text(c.note.isEmpty ? c.batch : c.note,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                              fontSize: 12, color: Colors.black45)),
+                                    ),
+                                    TextButton(
+                                      onPressed: () => _toggle(c),
+                                      child: Text(c.status == 'disabled' ? 'تفعيل' : 'تعطيل',
+                                          style: const TextStyle(fontSize: 12.5)),
+                                    ),
+                                    IconButton(
+                                      tooltip: 'حذف',
+                                      onPressed: () => _delete(c),
+                                      icon: const Icon(Icons.delete_outline, size: 18),
+                                    ),
+                                  ]),
+                                );
+                              },
+                            ),
+                          ),
+                        ]),
+                      ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+const _th = TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF40556B));
+
+// ---------------------------------------------------------------- PROFILES
+
+class ProfilesScreen extends StatefulWidget {
+  final Api api;
+  final void Function(String, {bool error}) toast;
+  final VoidCallback onChanged;
+  const ProfilesScreen({super.key, required this.api, required this.toast, required this.onChanged});
+  @override
+  State<ProfilesScreen> createState() => _ProfilesScreenState();
+}
+
+class _ProfilesScreenState extends State<ProfilesScreen> {
+  List<ProfileEntry> _items = [];
+  bool _loading = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() => _loading = true);
+    try {
+      final items = await widget.api.profiles();
+      if (!mounted) return;
+      setState(() {
+        _items = items;
+        _error = null;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString();
+        _loading = false;
+      });
+    }
+  }
+
+  Future<void> _edit(Profile? p) async {
+    final res = await showDialog<Profile>(
+      context: context,
+      builder: (ctx) => ProfileDialog(profile: p),
+    );
+    if (res == null) return;
+    try {
+      await widget.api.saveProfile(res);
+      widget.toast('تم حفظ البروفايل');
+      widget.onChanged();
+      await _load();
+    } catch (e) {
+      widget.toast(e.toString(), error: true);
+    }
+  }
+
+  Future<void> _delete(Profile p) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('حذف بروفايل'),
+        content: Text('تحذف «${p.name}»؟'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('احذف'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await widget.api.deleteProfile(p.id);
+      widget.toast('اتحذف');
+      widget.onChanged();
+      await _load();
+    } catch (e) {
+      widget.toast(e.toString(), error: true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(children: [
+            FilledButton.icon(
+              onPressed: () => _edit(null),
+              icon: const Icon(Icons.add, size: 18),
+              label: const Text('إضافة بروفايل'),
+            ),
+            const SizedBox(width: 12),
+            const Expanded(
+              child: Text(
+                'البروفايل = السرعة + الوقت + الجيجات + الصلاحية. أي كارت بياخد بروفايل.',
+                style: TextStyle(fontSize: 12.5, color: Colors.black54),
+              ),
+            ),
+          ]),
+          const SizedBox(height: 10),
+          if (_error != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Text(_error!, style: const TextStyle(color: Colors.red, fontSize: 13)),
+            ),
+          Expanded(
+            child: _loading
+                ? const Center(child: CircularProgressIndicator())
+                : ListView.separated(
+                    itemCount: _items.length,
+                    separatorBuilder: (_, __) => const SizedBox(height: 8),
+                    itemBuilder: (ctx, i) {
+                      final e = _items[i];
+                      final p = e.profile;
+                      return Card(
+                        elevation: 0,
+                        shape: RoundedRectangleBorder(
+                          side: const BorderSide(color: Color(0xFFDDE5EE)),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                          child: Row(children: [
+                            SizedBox(
+                              width: 170,
+                              child: Text(p.name,
+                                  style: const TextStyle(
+                                      fontWeight: FontWeight.bold, fontSize: 14.5)),
+                            ),
+                            _cell('تحميل/رفع', p.speedLabel, 130),
+                            _cell('مدة الجلسة',
+                                p.sessionMin > 0 ? humanDuration(p.sessionMin * 60) : 'مفتوح', 120),
+                            _cell('حد الوقت',
+                                p.uptimeMin > 0 ? humanDuration(p.uptimeMin * 60) : 'مفتوح', 120),
+                            _cell('حد البيانات',
+                                p.dataMb > 0 ? '${p.dataMb} ميجا' : 'مفتوح', 110),
+                            _cell('الصلاحية',
+                                p.validityDays > 0 ? '${p.validityDays} يوم' : 'بدون', 100),
+                            _cell('أجهزة', '${p.sharedUsers}', 70),
+                            _cell('كروت', '${e.cards}', 70),
+                            const Spacer(),
+                            TextButton(
+                              onPressed: () => _edit(p),
+                              child: const Text('تعديل', style: TextStyle(fontSize: 12.5)),
+                            ),
+                            IconButton(
+                              tooltip: 'حذف',
+                              onPressed: () => _delete(p),
+                              icon: const Icon(Icons.delete_outline, size: 18),
+                            ),
+                          ]),
+                        ),
+                      );
+                    },
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _cell(String label, String value, double w) => SizedBox(
+        width: w,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(label, style: const TextStyle(fontSize: 10.5, color: Colors.black45)),
+            const SizedBox(height: 2),
+            Text(value, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+          ],
+        ),
+      );
+}
+
+class ProfileDialog extends StatefulWidget {
+  final Profile? profile;
+  const ProfileDialog({super.key, this.profile});
+  @override
+  State<ProfileDialog> createState() => _ProfileDialogState();
+}
+
+class _ProfileDialogState extends State<ProfileDialog> {
+  late final TextEditingController _name;
+  late final TextEditingController _down;
+  late final TextEditingController _up;
+  late final TextEditingController _session;
+  late final TextEditingController _uptime;
+  late final TextEditingController _data;
+  late final TextEditingController _validity;
+  late final TextEditingController _shared;
+  late final TextEditingController _price;
+  String? _err;
+
+  @override
+  void initState() {
+    super.initState();
+    final p = widget.profile;
+    _name = TextEditingController(text: p?.name ?? '');
+    _down = TextEditingController(text: p == null ? '10240' : '${p.downKbps}');
+    _up = TextEditingController(text: p == null ? '4096' : '${p.upKbps}');
+    _session = TextEditingController(text: p == null ? '1440' : '${p.sessionMin}');
+    _uptime = TextEditingController(text: p == null ? '1440' : '${p.uptimeMin}');
+    _data = TextEditingController(text: p == null ? '1024' : '${p.dataMb}');
+    _validity = TextEditingController(text: p == null ? '1' : '${p.validityDays}');
+    _shared = TextEditingController(text: p == null ? '1' : '${p.sharedUsers}');
+    _price = TextEditingController(text: p == null ? '0' : '${p.price}');
+  }
+
+  @override
+  void dispose() {
+    for (final c in [_name, _down, _up, _session, _uptime, _data, _validity, _shared, _price]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  int _n(TextEditingController c) => int.tryParse(c.text.trim()) ?? 0;
+
+  void _save() {
+    if (_name.text.trim().isEmpty) {
+      setState(() => _err = 'اسم البروفايل مطلوب');
+      return;
+    }
+    final p = Profile(
+      id: widget.profile?.id ?? '',
+      name: _name.text.trim(),
+      downKbps: _n(_down),
+      upKbps: _n(_up),
+      sessionMin: _n(_session),
+      uptimeMin: _n(_uptime),
+      dataMb: _n(_data),
+      validityDays: _n(_validity),
+      sharedUsers: _n(_shared) <= 0 ? 1 : _n(_shared),
+      price: double.tryParse(_price.text.trim()) ?? 0,
+    );
+    Navigator.pop(context, p);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.profile == null ? 'بروفايل جديد' : 'تعديل بروفايل'),
+      content: SizedBox(
+        width: 520,
+        child: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            TextField(
+              controller: _name,
+              autofocus: true,
+              decoration: _dec('اسم البروفايل', hint: 'مثال: 2 جيجا / أسبوع'),
+              textInputAction: TextInputAction.next,
+            ),
+            const SizedBox(height: 10),
+            Row(children: [
+              Expanded(
+                  child: TextField(
+                      controller: _down,
+                      keyboardType: TextInputType.number,
+                      decoration: _dec('سرعة التحميل (كيلوبت/ث)'),
+                      textInputAction: TextInputAction.next)),
+              const SizedBox(width: 10),
+              Expanded(
+                  child: TextField(
+                      controller: _up,
+                      keyboardType: TextInputType.number,
+                      decoration: _dec('سرعة الرفع (كيلوبت/ث)'),
+                      textInputAction: TextInputAction.next)),
+            ]),
+            const SizedBox(height: 10),
+            Row(children: [
+              Expanded(
+                  child: TextField(
+                      controller: _session,
+                      keyboardType: TextInputType.number,
+                      decoration: _dec('مدة الجلسة (دقيقة)'),
+                      textInputAction: TextInputAction.next)),
+              const SizedBox(width: 10),
+              Expanded(
+                  child: TextField(
+                      controller: _uptime,
+                      keyboardType: TextInputType.number,
+                      decoration: _dec('حد الوقت الكلي (دقيقة)'),
+                      textInputAction: TextInputAction.next)),
+            ]),
+            const SizedBox(height: 10),
+            Row(children: [
+              Expanded(
+                  child: TextField(
+                      controller: _data,
+                      keyboardType: TextInputType.number,
+                      decoration: _dec('حد البيانات (ميجا)'),
+                      textInputAction: TextInputAction.next)),
+              const SizedBox(width: 10),
+              Expanded(
+                  child: TextField(
+                      controller: _validity,
+                      keyboardType: TextInputType.number,
+                      decoration: _dec('الصلاحية من أول استخدام (يوم)'),
+                      textInputAction: TextInputAction.next)),
+            ]),
+            const SizedBox(height: 10),
+            Row(children: [
+              Expanded(
+                  child: TextField(
+                      controller: _shared,
+                      keyboardType: TextInputType.number,
+                      decoration: _dec('عدد الأجهزة في نفس الوقت'),
+                      textInputAction: TextInputAction.next)),
+              const SizedBox(width: 10),
+              Expanded(
+                  child: TextField(
+                      controller: _price,
+                      keyboardType: TextInputType.number,
+                      decoration: _dec('السعر (جنيه، اختياري)'),
+                      textInputAction: TextInputAction.done,
+                      onSubmitted: (_) => _save())),
+            ]),
+            const SizedBox(height: 8),
+            const Align(
+              alignment: Alignment.centerRight,
+              child: Text('أي حد تسيبه 0 = بدون حد',
+                  style: TextStyle(fontSize: 11.5, color: Colors.black45)),
+            ),
+            if (_err != null)
+              Align(
+                alignment: Alignment.centerRight,
+                child: Text(_err!, style: const TextStyle(color: Colors.red, fontSize: 12.5)),
+              ),
+          ]),
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('إلغاء')),
+        FilledButton(onPressed: _save, child: const Text('حفظ')),
+      ],
+    );
+  }
+}
+
+// ---------------------------------------------------------------- VOUCHERS
+
+class VouchersScreen extends StatefulWidget {
+  final Api api;
+  final void Function(String, {bool error}) toast;
+  final VoidCallback onChanged;
+  const VouchersScreen({super.key, required this.api, required this.toast, required this.onChanged});
+  @override
+  State<VouchersScreen> createState() => _VouchersScreenState();
+}
+
+class _VouchersScreenState extends State<VouchersScreen> {
+  final TextEditingController _count = TextEditingController(text: '40');
+  final TextEditingController _batch = TextEditingController();
+  final TextEditingController _note = TextEditingController();
+  List<ProfileEntry> _profiles = [];
+  String? _profileId;
+  int _codeLen = 8;
+  bool _busy = false;
+  bool _print = true;
+  List<String> _lastCodes = [];
+  String? _lastFile;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadProfiles();
+  }
+
+  Future<void> _loadProfiles() async {
+    try {
+      final p = await widget.api.profiles();
+      if (!mounted) return;
+      setState(() {
+        _profiles = p;
+        _profileId ??= p.isNotEmpty ? p.first.profile.id : null;
+      });
+    } catch (e) {
+      widget.toast(e.toString(), error: true);
+    }
+  }
+
+  Profile? get _selected {
+    for (final e in _profiles) {
+      if (e.profile.id == _profileId) return e.profile;
+    }
+    return _profiles.isEmpty ? null : _profiles.first.profile;
+  }
+
+  Future<void> _generate() async {
+    final p = _selected;
+    if (p == null) {
+      widget.toast('اعمل بروفايل الأول', error: true);
+      return;
+    }
+    final count = int.tryParse(_count.text.trim()) ?? 0;
+    if (count <= 0) {
+      widget.toast('اكتب عدد صحيح', error: true);
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      final codes = await widget.api.generateCards(
+        profileId: p.id,
+        count: count,
+        batch: _batch.text.trim(),
+        note: _note.text.trim(),
+        codeLen: _codeLen,
+      );
+      if (!mounted) return;
+      setState(() {
+        _lastCodes = codes;
+        _lastFile = null;
+      });
+      widget.onChanged();
+      widget.toast('اتولد ${codes.length} كارت');
+      if (_print) await _savePdf();
+    } catch (e) {
+      widget.toast(e.toString(), error: true);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  String _saveDir() {
+    final home = Platform.environment['USERPROFILE'] ?? Platform.environment['HOME'] ?? '';
+    if (home.isNotEmpty) {
+      final docs = Directory('$home${Platform.pathSeparator}Documents');
+      if (docs.existsSync()) return docs.path;
+    }
+    return File(Platform.resolvedExecutable).parent.path;
+  }
+
+  Future<void> _savePdf() async {
+    if (_lastCodes.isEmpty) return;
+    final p = _selected;
+    setState(() => _busy = true);
+    try {
+      final bytes = await buildCardsPdf(
+        codes: _lastCodes,
+        limitLabel: p == null
+            ? ''
+            : (p.dataMb > 0
+                ? '${(p.dataMb / 1024).toStringAsFixed(p.dataMb % 1024 == 0 ? 0 : 1)} جيجا'
+                : (p.uptimeMin > 0 ? humanDuration(p.uptimeMin * 60) : 'بدون حد')),
+        speedLabel: p == null ? '' : '${kbpsToMbps(p.downKbps)} ميجا',
+      );
+      final stamp = DateTime.now().millisecondsSinceEpoch;
+      final path = '${_saveDir()}${Platform.pathSeparator}cards-$stamp.pdf';
+      await File(path).writeAsBytes(bytes, flush: true);
+      if (!mounted) return;
+      setState(() => _lastFile = path);
+      widget.toast('الملف اتحفظ: $path');
+    } catch (e) {
+      widget.toast('مشكلة في PDF: $e', error: true);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _openFile() async {
+    final f = _lastFile;
+    if (f == null) return;
+    try {
+      if (Platform.isWindows) {
+        await Process.start('cmd', ['/c', 'start', '', f], runInShell: true);
+      } else if (Platform.isMacOS) {
+        await Process.start('open', [f]);
+      } else {
+        await Process.start('xdg-open', [f]);
+      }
+    } catch (e) {
+      widget.toast('مش قادر أفتح الملف: $e', error: true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.all(14),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            flex: 4,
+            child: Card(
+              elevation: 0,
+              shape: RoundedRectangleBorder(
+                side: const BorderSide(color: Color(0xFFDDE5EE)),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Text('توليد دفعة كروت',
+                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: kDark)),
+                    const SizedBox(height: 14),
+                    DropdownButtonFormField<String>(
+                      value: _profileId,
+                      decoration: _dec('البروفايل'),
+                      items: _profiles
+                          .map((e) => DropdownMenuItem(
+                                value: e.profile.id,
+                                child: Text('${e.profile.name} — ${e.profile.speedLabel}'),
+                              ))
+                          .toList(),
+                      onChanged: (v) => setState(() => _profileId = v),
+                    ),
+                    const SizedBox(height: 12),
+                    Row(children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _count,
+                          keyboardType: TextInputType.number,
+                          decoration: _dec('عدد الكروت'),
+                          textInputAction: TextInputAction.next,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        flex: 2,
+                        child: TextField(
+                          controller: _batch,
+                          decoration: _dec('اسم الدفعة', hint: 'مثال: 4 ديسمبر — محل النور'),
+                          textInputAction: TextInputAction.next,
+                        ),
+                      ),
+                    ]),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _note,
+                      decoration: _dec('ملاحظة (تظهر في تاب الكروت)'),
+                      textInputAction: TextInputAction.next,
+                    ),
+                    const SizedBox(height: 12),
+                    Row(children: [
+                      Expanded(
+                        child: DropdownButtonFormField<int>(
+                          value: _codeLen,
+                          decoration: _dec('طول الكود'),
+                          items: const [
+                            DropdownMenuItem(value: 6, child: Text('6 حروف')),
+                            DropdownMenuItem(value: 8, child: Text('8 حروف (4-4)')),
+                            DropdownMenuItem(value: 10, child: Text('10 حروف')),
+                          ],
+                          onChanged: (v) => setState(() => _codeLen = v ?? 8),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: SwitchListTile(
+                          value: _print,
+                          onChanged: (v) => setState(() => _print = v),
+                          title: const Text('اطبع الورقة بعد التوليد',
+                              style: TextStyle(fontSize: 13)),
+                          contentPadding: EdgeInsets.zero,
+                        ),
+                      ),
+                    ]),
+                    const SizedBox(height: 14),
+                    Row(children: [
+                      FilledButton.icon(
+                        onPressed: _busy ? null : _generate,
+                        icon: const Icon(Icons.add_card, size: 18),
+                        label: const Text('توليد'),
+                        style: FilledButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 16)),
+                      ),
+                      const SizedBox(width: 10),
+                      OutlinedButton.icon(
+                        onPressed: _lastCodes.isEmpty || _busy ? null : _savePdf,
+                        icon: const Icon(Icons.picture_as_pdf, size: 18),
+                        label: const Text('حفظ PDF'),
+                      ),
+                      const SizedBox(width: 8),
+                      OutlinedButton.icon(
+                        onPressed: _lastFile == null ? null : _openFile,
+                        icon: const Icon(Icons.open_in_new, size: 18),
+                        label: const Text('فتح الملف'),
+                      ),
+                    ]),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            flex: 5,
+            child: Card(
+              elevation: 0,
+              shape: RoundedRectangleBorder(
+                side: const BorderSide(color: Color(0xFFDDE5EE)),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      _lastCodes.isEmpty
+                          ? 'آخر دفعة'
+                          : 'آخر دفعة: ${_lastCodes.length} كارت',
+                      style: const TextStyle(
+                          fontSize: 15, fontWeight: FontWeight.bold, color: kDark),
+                    ),
+                    const SizedBox(height: 4),
+                    if (_lastFile != null)
+                      Text('الملف: $_lastFile',
+                          style: const TextStyle(fontSize: 11.5, color: Colors.black45)),
+                    const SizedBox(height: 10),
+                    Expanded(
+                      child: _lastCodes.isEmpty
+                          ? const Center(
+                              child: Text('لسه مولدتش كروت',
+                                  style: TextStyle(color: Colors.black45)))
+                          : ListView.separated(
+                              itemCount: _lastCodes.length,
+                              separatorBuilder: (_, __) =>
+                                  const Divider(height: 1, color: Color(0xFFEEF2F6)),
+                              itemBuilder: (ctx, i) => Padding(
+                                padding: const EdgeInsets.symmetric(vertical: 6),
+                                child: Row(children: [
+                                  SizedBox(
+                                    width: 40,
+                                    child: Text('${i + 1}',
+                                        style: const TextStyle(
+                                            fontSize: 12, color: Colors.black38)),
+                                  ),
+                                  Text(_lastCodes[i],
+                                      style: const TextStyle(
+                                          fontFamily: 'monospace',
+                                          fontSize: 15,
+                                          fontWeight: FontWeight.bold)),
+                                ]),
+                              ),
+                            ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------- SETTINGS
+
+class SettingsScreen extends StatefulWidget {
+  final Api api;
+  final void Function(String, {bool error}) toast;
+  final void Function(String base, String token) onChangeConfig;
+  const SettingsScreen({
+    super.key,
+    required this.api,
+    required this.toast,
+    required this.onChangeConfig,
+  });
+  @override
+  State<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+class _SettingsScreenState extends State<SettingsScreen> {
+  late final TextEditingController _base = TextEditingController(text: widget.api.base);
+  late final TextEditingController _token = TextEditingController(text: widget.api.token);
+  final TextEditingController _net = TextEditingController();
+  final TextEditingController _phone = TextEditingController();
+  final TextEditingController _note = TextEditingController();
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final s = await widget.api.getSettings();
+      if (!mounted) return;
+      setState(() {
+        _net.text = s.netName;
+        _phone.text = s.phone;
+        _note.text = s.note;
+      });
+    } catch (e) {
+      widget.toast(e.toString(), error: true);
+    }
+  }
+
+  Future<void> _test() async {
+    setState(() => _busy = true);
+    try {
+      final api = Api(base: _base.text, token: _token.text);
+      final p = await api.ping();
+      widget.toast('تمام، اتصلنا (نسخة ${p.version})');
+      widget.onChangeConfig(_base.text, _token.text);
+    } catch (e) {
+      widget.toast(e.toString(), error: true);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _save() async {
+    try {
+      await widget.api.saveSettings(HotspotSettings(
+        netName: _net.text.trim(),
+        phone: _phone.text.trim(),
+        note: _note.text.trim(),
+      ));
+      widget.toast('اتحفظ');
+    } catch (e) {
+      widget.toast(e.toString(), error: true);
+    }
+  }
+
+  Future<void> _backup() async {
+    try {
+      final data = await widget.api.backup();
+      final dir = Platform.environment['USERPROFILE'] ?? Platform.environment['HOME'] ?? '.';
+      final path =
+          '$dir${Platform.pathSeparator}hotspot-backup-${DateTime.now().millisecondsSinceEpoch}.json';
+      await File(path).writeAsString(const JsonEncoder.withIndent('  ').convert(data));
+      widget.toast('النسخة اتحفظت: $path');
+    } catch (e) {
+      widget.toast(e.toString(), error: true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.all(14),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: Card(
+              elevation: 0,
+              shape: RoundedRectangleBorder(
+                side: const BorderSide(color: Color(0xFFDDE5EE)),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  const Text('الاتصال بالجهاز',
+                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: kDark)),
+                  const SizedBox(height: 12),
+                  TextField(controller: _base, decoration: _dec('عنوان الجهاز')),
+                  const SizedBox(height: 10),
+                  TextField(
+                      controller: _token,
+                      decoration: _dec('كلمة سر البرنامج'),
+                      obscureText: true),
+                  const SizedBox(height: 14),
+                  Row(children: [
+                    FilledButton(onPressed: _busy ? null : _test, child: const Text('اختبار الاتصال')),
+                    const SizedBox(width: 8),
+                    OutlinedButton(onPressed: _backup, child: const Text('نسخة احتياطية')),
+                  ]),
+                ]),
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Card(
+              elevation: 0,
+              shape: RoundedRectangleBorder(
+                side: const BorderSide(color: Color(0xFFDDE5EE)),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  const Text('صفحة الدخول للعميل',
+                      style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: kDark)),
+                  const SizedBox(height: 12),
+                  TextField(controller: _net, decoration: _dec('اسم الشبكة على الصفحة')),
+                  const SizedBox(height: 10),
+                  TextField(controller: _phone, decoration: _dec('رقم المحل / الواتس (اختياري)')),
+                  const SizedBox(height: 10),
+                  TextField(controller: _note, decoration: _dec('رسالة تحت الكود')),
+                  const SizedBox(height: 14),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: FilledButton(onPressed: _save, child: const Text('حفظ')),
+                  ),
+                ]),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

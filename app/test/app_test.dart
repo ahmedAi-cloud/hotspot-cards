@@ -1,0 +1,66 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:hotspot_manager/main.dart';
+import 'package:hotspot_manager/models.dart';
+import 'package:hotspot_manager/sheet.dart';
+
+void main() {
+  test('helpers format bytes and duration', () {
+    expect(humanBytes(1024 * 1024 * 1024), '1.00 جيجا');
+    expect(humanBytes(512 * 1024 * 1024), '512 ميجا');
+    expect(humanBytes(-1), 'بدون حد');
+    expect(humanDuration(3600), '1:00 ساعة');
+    expect(humanDuration(90), '1 دقيقة');
+    expect(humanDuration(-1), 'بدون حد');
+    expect(kbpsToMbps(10240), '10');
+    expect(kbpsToMbps(2048), '2');
+  });
+
+  test('card json maps fields and arabic status', () {
+    final c = CardItem.fromJson({
+      'code': 'AB12-CD34',
+      'profile_id': 'p1',
+      'profile_name': '2 جيجا',
+      'batch': 'دفعة 1',
+      'note': '',
+      'status': 'active',
+      'first_used': 100,
+      'used_sec': 60,
+      'used_bytes': 2048,
+      'remain_sec': 3600,
+      'remain_bytes': 1024,
+      'expires_at': 0,
+    });
+    expect(c.code, 'AB12-CD34');
+    expect(c.statusAr, 'نشط');
+    expect(c.usedBytes, 2048);
+  });
+
+  test('profile speed label and json round trip', () {
+    const p = Profile(id: 'p', name: 'x', downKbps: 10240, upKbps: 2048, dataMb: 2048);
+    expect(p.speedLabel, '10 / 2');
+    final back = Profile.fromJson(p.toJson());
+    expect(back.downKbps, 10240);
+    expect(back.dataMb, 2048);
+  });
+
+  test('pdf sheet has 40 slots and real pdf header', () async {
+    final codes = List.generate(40, (i) => 'AB${i.toString().padLeft(2, '0')}-CD${i.toString().padLeft(2, '0')}');
+    final bytes = await buildCardsPdf(codes: codes, limitLabel: '2 جيجا', speedLabel: '10 ميجا');
+    expect(bytes.length, greaterThan(1000));
+    expect(String.fromCharCodes(bytes.sublist(0, 4)), '%PDF');
+  });
+
+  testWidgets('setup screen asks for device address and token', (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      home: SetupScreen(
+        config: AppConfig(),
+        onSaved: (_) {},
+      ),
+    ));
+    expect(find.text('مدير كروت الواي فاي'), findsOneWidget);
+    expect(find.text('اتصال'), findsOneWidget);
+    expect(find.byType(TextField), findsNWidgets(2));
+  });
+}

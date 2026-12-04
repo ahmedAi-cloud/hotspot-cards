@@ -1,0 +1,14 @@
+# Flutter
+app/.dart_tool/
+app/build/
+app/.flutter-plugins
+app/.flutter-plugins-dependencies
+app/windows/flutter/ephemeral/
+app/*.iml
+app/.idea/
+
+# Go
+server/hotspotd
+server/hotspotd-*
+*.exe
+*.log

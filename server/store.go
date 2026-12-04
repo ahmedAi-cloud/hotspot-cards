@@ -1,0 +1,662 @@
+package main
+
+import (
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+type Profile struct {
+	ID           string  `json:"id"`
+	Name         string  `json:"name"`
+	DownKbps     int     `json:"down_kbps"`
+	UpKbps       int     `json:"up_kbps"`
+	SessionMin   int     `json:"session_min"`
+	UptimeMin    int     `json:"uptime_min"`
+	DataMB       int     `json:"data_mb"`
+	ValidityDays int     `json:"validity_days"`
+	SharedUsers  int     `json:"shared_users"`
+	Price        float64 `json:"price"`
+	CreatedAt    int64   `json:"created_at"`
+}
+
+type Card struct {
+	Code      string `json:"code"`
+	ProfileID string `json:"profile_id"`
+	Batch     string `json:"batch"`
+	Note      string `json:"note"`
+	CreatedAt int64  `json:"created_at"`
+	FirstUsed int64  `json:"first_used"`
+	UsedSec   int64  `json:"used_sec"`
+	UsedBytes int64  `json:"used_bytes"`
+	Disabled  bool   `json:"disabled"`
+}
+
+type Session struct {
+	ID        string `json:"id"`
+	Code      string `json:"code"`
+	MAC       string `json:"mac"`
+	IP        string `json:"ip"`
+	Start     int64  `json:"start"`
+	LastSeen  int64  `json:"last_seen"`
+	LastSec   int64  `json:"last_sec"`
+	LastBytes int64  `json:"last_bytes"`
+	LimitSec  int64  `json:"limit_sec"`
+	LimitByts int64  `json:"limit_bytes"`
+	Active    bool   `json:"active"`
+	Ended     int64  `json:"ended"`
+}
+
+type DB struct {
+	Version  int                 `json:"version"`
+	Profiles []Profile           `json:"profiles"`
+	Cards    map[string]*Card    `json:"cards"`
+	Sessions map[string]*Session `json:"sessions"`
+	Settings Settings            `json:"settings"`
+}
+
+type Settings struct {
+	NetName string `json:"net_name"`
+	Phone   string `json:"phone"`
+	Note    string `json:"note"`
+}
+
+type Store struct {
+	mu      sync.Mutex
+	path    string
+	db      DB
+	dirty   bool
+	lastErr string
+}
+
+func NewStore(path string) (*Store, error) {
+	s := &Store{path: path}
+	s.db = DB{Version: 1, Cards: map[string]*Card{}, Sessions: map[string]*Session{}}
+	b, err := os.ReadFile(path)
+	if err == nil {
+		if err := json.Unmarshal(b, &s.db); err != nil {
+			return nil, fmt.Errorf("قاعدة البيانات تالفة: %w", err)
+		}
+	}
+	if s.db.Cards == nil {
+		s.db.Cards = map[string]*Card{}
+	}
+	if s.db.Sessions == nil {
+		s.db.Sessions = map[string]*Session{}
+	}
+	if len(s.db.Profiles) == 0 {
+		s.db.Profiles = seedProfiles()
+		s.dirty = true
+	}
+	if s.db.Settings.NetName == "" {
+		s.db.Settings.NetName = "شبكة الواي فاي"
+		s.dirty = true
+	}
+	if s.dirty {
+		if err := s.saveLocked(); err != nil {
+			return nil, err
+		}
+	}
+	return s, nil
+}
+
+func seedProfiles() []Profile {
+	now := time.Now().Unix()
+	return []Profile{
+		{ID: "p-1g-day", Name: "1 جيجا / يوم", DownKbps: 4096, UpKbps: 2048, SessionMin: 1440, UptimeMin: 1440, DataMB: 1024, ValidityDays: 1, SharedUsers: 1, Price: 10, CreatedAt: now},
+		{ID: "p-2g-week", Name: "2 جيجا / أسبوع", DownKbps: 6144, UpKbps: 2048, SessionMin: 720, UptimeMin: 4320, DataMB: 2048, ValidityDays: 7, SharedUsers: 1, Price: 15, CreatedAt: now},
+		{ID: "p-10g-month", Name: "10 جيجا / شهر", DownKbps: 10240, UpKbps: 4096, SessionMin: 1440, UptimeMin: 14400, DataMB: 10240, ValidityDays: 30, SharedUsers: 2, Price: 100, CreatedAt: now},
+	}
+}
+
+func (s *Store) saveLocked() error {
+	tmp := s.path + ".tmp"
+	b, err := json.MarshalIndent(&s.db, "", " ")
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, s.path); err != nil {
+		return err
+	}
+	s.dirty = false
+	return nil
+}
+
+func (s *Store) Save() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.saveLocked()
+}
+
+// ---------------- profiles ----------------
+
+func (s *Store) Profiles() []Profile {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]Profile, len(s.db.Profiles))
+	copy(out, s.db.Profiles)
+	sort.SliceStable(out, func(i, j int) bool { return out[i].CreatedAt < out[j].CreatedAt })
+	return out
+}
+
+func (s *Store) Profile(id string) (Profile, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, p := range s.db.Profiles {
+		if p.ID == id {
+			return p, true
+		}
+	}
+	return Profile{}, false
+}
+
+func (s *Store) UpsertProfile(p Profile) (Profile, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if strings.TrimSpace(p.Name) == "" {
+		return Profile{}, errors.New("اسم البروفايل مطلوب")
+	}
+	if p.SharedUsers <= 0 {
+		p.SharedUsers = 1
+	}
+	if p.ID == "" {
+		p.ID = "p-" + randToken(6)
+		p.CreatedAt = time.Now().Unix()
+		s.db.Profiles = append(s.db.Profiles, p)
+	} else {
+		found := false
+		for i := range s.db.Profiles {
+			if s.db.Profiles[i].ID == p.ID {
+				if p.CreatedAt == 0 {
+					p.CreatedAt = s.db.Profiles[i].CreatedAt
+				}
+				s.db.Profiles[i] = p
+				found = true
+				break
+			}
+		}
+		if !found {
+			p.CreatedAt = time.Now().Unix()
+			s.db.Profiles = append(s.db.Profiles, p)
+		}
+	}
+	return p, s.saveLocked()
+}
+
+func (s *Store) DeleteProfile(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, c := range s.db.Cards {
+		if c.ProfileID == id {
+			return errors.New("البروفايل عليه كروت، امسح الكروت الأول أو غيّر بروفايلها")
+		}
+	}
+	out := s.db.Profiles[:0]
+	for _, p := range s.db.Profiles {
+		if p.ID != id {
+			out = append(out, p)
+		}
+	}
+	s.db.Profiles = out
+	return s.saveLocked()
+}
+
+// ---------------- cards ----------------
+
+func normalizeCode(c string) string {
+	c = strings.ToUpper(strings.TrimSpace(c))
+	c = strings.ReplaceAll(c, " ", "")
+	c = strings.ReplaceAll(c, "-", "")
+	c = strings.ReplaceAll(c, "–", "")
+	return c
+}
+
+func (s *Store) Card(code string) (*Card, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, ok := s.db.Cards[normalizeCode(code)]
+	if !ok {
+		return nil, false
+	}
+	cp := *c
+	return &cp, true
+}
+
+func (s *Store) CardCountByProfile(id string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for _, c := range s.db.Cards {
+		if c.ProfileID == id {
+			n++
+		}
+	}
+	return n
+}
+
+type CardFilter struct {
+	Q       string
+	Status  string
+	Profile string
+	Limit   int
+	Offset  int
+}
+
+type CardView struct {
+	Card
+	ProfileName string `json:"profile_name"`
+	Status      string `json:"status"`
+	RemainSec   int64  `json:"remain_sec"`
+	RemainBytes int64  `json:"remain_bytes"`
+	ExpiresAt   int64  `json:"expires_at"`
+}
+
+func cardStatus(c *Card, p Profile, now int64) string {
+	if c.Disabled {
+		return "disabled"
+	}
+	if p.ValidityDays > 0 && c.FirstUsed > 0 && now > c.FirstUsed+int64(p.ValidityDays)*86400 {
+		return "expired"
+	}
+	if p.UptimeMin > 0 && c.UsedSec >= int64(p.UptimeMin)*60 {
+		return "used"
+	}
+	if p.DataMB > 0 && c.UsedBytes >= int64(p.DataMB)*1024*1024 {
+		return "used"
+	}
+	if c.FirstUsed == 0 {
+		return "new"
+	}
+	return "active"
+}
+
+func remainSec(c *Card, p Profile) int64 {
+	if p.UptimeMin <= 0 {
+		return -1
+	}
+	r := int64(p.UptimeMin)*60 - c.UsedSec
+	if r < 0 {
+		return 0
+	}
+	return r
+}
+
+func remainBytes(c *Card, p Profile) int64 {
+	if p.DataMB <= 0 {
+		return -1
+	}
+	r := int64(p.DataMB)*1024*1024 - c.UsedBytes
+	if r < 0 {
+		return 0
+	}
+	return r
+}
+
+func (s *Store) Cards(f CardFilter) ([]CardView, int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now().Unix()
+	pm := map[string]Profile{}
+	for _, p := range s.db.Profiles {
+		pm[p.ID] = p
+	}
+	q := normalizeCode(f.Q)
+	out := make([]CardView, 0, 32)
+	for _, c := range s.db.Cards {
+		p := pm[c.ProfileID]
+		st := cardStatus(c, p, now)
+		if f.Status != "" && f.Status != "all" && st != f.Status {
+			continue
+		}
+		if f.Profile != "" && f.Profile != "all" && c.ProfileID != f.Profile {
+			continue
+		}
+		if q != "" && !strings.Contains(normalizeCode(c.Code), q) && !strings.Contains(c.Batch, f.Q) && !strings.Contains(c.Note, f.Q) {
+			continue
+		}
+		v := CardView{Card: *c, ProfileName: p.Name, Status: st, RemainSec: remainSec(c, p), RemainBytes: remainBytes(c, p)}
+		if p.ValidityDays > 0 && c.FirstUsed > 0 {
+			v.ExpiresAt = c.FirstUsed + int64(p.ValidityDays)*86400
+		}
+		out = append(out, v)
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].CreatedAt > out[j].CreatedAt })
+	total := len(out)
+	if f.Offset > 0 {
+		if f.Offset >= len(out) {
+			return []CardView{}, total
+		}
+		out = out[f.Offset:]
+	}
+	if f.Limit > 0 && len(out) > f.Limit {
+		out = out[:f.Limit]
+	}
+	return out, total
+}
+
+const codeAlphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
+
+func randToken(n int) string {
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		for i := range b {
+			b[i] = byte(time.Now().UnixNano() >> (i * 3))
+		}
+	}
+	for i := range b {
+		b[i] = codeAlphabet[int(b[i])%len(codeAlphabet)]
+	}
+	return string(b)
+}
+
+func newCardCode(lenChars int) string {
+	if lenChars <= 0 {
+		lenChars = 8
+	}
+	raw := randToken(lenChars)
+	if lenChars == 8 {
+		return raw[:4] + "-" + raw[4:]
+	}
+	return raw
+}
+
+func (s *Store) GenerateCards(profileID string, count int, batch, note string, lenChars int) ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if count <= 0 || count > 5000 {
+		return nil, errors.New("العدد لازم يكون بين 1 و 5000")
+	}
+	ok := false
+	for _, p := range s.db.Profiles {
+		if p.ID == profileID {
+			ok = true
+		}
+	}
+	if !ok {
+		return nil, errors.New("البروفايل مش موجود")
+	}
+	now := time.Now().Unix()
+	var codes []string
+	for i := 0; i < count; i++ {
+		var code string
+		for tries := 0; tries < 50; tries++ {
+			code = newCardCode(lenChars)
+			if _, exists := s.db.Cards[normalizeCode(code)]; !exists {
+				break
+			}
+			code = ""
+		}
+		if code == "" {
+			return nil, errors.New("مش قادر أولد أكواد جديدة، جرب تاني")
+		}
+		s.db.Cards[normalizeCode(code)] = &Card{Code: code, ProfileID: profileID, Batch: batch, Note: note, CreatedAt: now}
+		codes = append(codes, code)
+	}
+	return codes, s.saveLocked()
+}
+
+// ImportCards adds existing printed codes (keeps their text as-is).
+func (s *Store) ImportCards(profileID string, codes []string, note string) (added []string, skipped []string, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ok := false
+	for _, p := range s.db.Profiles {
+		if p.ID == profileID {
+			ok = true
+		}
+	}
+	if !ok {
+		return nil, nil, errors.New("البروفايل مش موجود")
+	}
+	now := time.Now().Unix()
+	for _, raw := range codes {
+		code := strings.ToUpper(strings.TrimSpace(raw))
+		if code == "" {
+			continue
+		}
+		key := normalizeCode(code)
+		if _, exists := s.db.Cards[key]; exists {
+			skipped = append(skipped, code)
+			continue
+		}
+		s.db.Cards[key] = &Card{Code: code, ProfileID: profileID, Batch: "مستورد", Note: note, CreatedAt: now}
+		added = append(added, code)
+	}
+	return added, skipped, s.saveLocked()
+}
+
+func (s *Store) SetCardDisabled(code string, disabled bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, ok := s.db.Cards[normalizeCode(code)]
+	if !ok {
+		return errors.New("الكارت مش موجود")
+	}
+	c.Disabled = disabled
+	return s.saveLocked()
+}
+
+func (s *Store) DeleteCard(code string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.db.Cards, normalizeCode(code))
+	return s.saveLocked()
+}
+
+// ---------------- sessions ----------------
+
+func (s *Store) ActiveSessions() []Session {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]Session, 0, 8)
+	for _, ss := range s.db.Sessions {
+		if ss.Active {
+			out = append(out, *ss)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Start > out[j].Start })
+	return out
+}
+
+func (s *Store) SessionsFor(code string) []Session {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]Session, 0, 8)
+	for _, ss := range s.db.Sessions {
+		if ss.Active && normalizeCode(ss.Code) == normalizeCode(code) {
+			out = append(out, *ss)
+		}
+	}
+	return out
+}
+
+func (s *Store) ActiveSessionByMAC(mac string) (*Session, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, ss := range s.db.Sessions {
+		if ss.Active && strings.EqualFold(ss.MAC, mac) {
+			cp := *ss
+			return &cp, true
+		}
+	}
+	return nil, false
+}
+
+// LoginCard validates a card for a client and opens a session record.
+func (s *Store) LoginCard(code, mac, ip string, now int64) (Session, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, ok := s.db.Cards[normalizeCode(code)]
+	if !ok {
+		return Session{}, errors.New("الكود غلط")
+	}
+	p := Profile{}
+	found := false
+	for _, pp := range s.db.Profiles {
+		if pp.ID == c.ProfileID {
+			p = pp
+			found = true
+		}
+	}
+	if !found {
+		return Session{}, errors.New("بروفايل الكارت مش موجود")
+	}
+	st := cardStatus(c, p, now)
+	switch st {
+	case "disabled":
+		return Session{}, errors.New("الكارت متوقف")
+	case "expired":
+		return Session{}, errors.New("الكارت انتهت صلاحيته")
+	case "used":
+		return Session{}, errors.New("الكارت خلص")
+	}
+	// shared users
+	active := 0
+	for _, ss := range s.db.Sessions {
+		if ss.Active && normalizeCode(ss.Code) == normalizeCode(c.Code) && !strings.EqualFold(ss.MAC, mac) {
+			active++
+		}
+	}
+	if p.SharedUsers > 0 && active >= p.SharedUsers {
+		return Session{}, errors.New("الكارت مستخدم على جهاز تاني")
+	}
+	// close any stale session for this mac
+	for _, ss := range s.db.Sessions {
+		if ss.Active && strings.EqualFold(ss.MAC, mac) {
+			ss.Active = false
+			ss.Ended = now
+		}
+	}
+	limitSec := int64(p.SessionMin) * 60
+	if rs := remainSec(c, p); rs >= 0 && (limitSec == 0 || rs < limitSec) {
+		limitSec = rs
+	}
+	limitBytes := remainBytes(c, p)
+	if limitBytes < 0 {
+		limitBytes = 0
+	}
+	if c.FirstUsed == 0 {
+		c.FirstUsed = now
+	}
+	sess := &Session{
+		ID:        randToken(10),
+		Code:      c.Code,
+		MAC:       strings.ToUpper(mac),
+		IP:        ip,
+		Start:     now,
+		LastSeen:  now,
+		LimitSec:  limitSec,
+		LimitByts: limitBytes,
+		Active:    true,
+	}
+	s.db.Sessions[sess.ID] = sess
+	if err := s.saveLocked(); err != nil {
+		return Session{}, err
+	}
+	return *sess, nil
+}
+
+// ApplyUsage adds a delta of usage to the card behind a session.
+func (s *Store) ApplyUsage(sessionID string, secs, bytes int64, now int64) (code string, exhausted bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ss, ok := s.db.Sessions[sessionID]
+	if !ok {
+		return "", false
+	}
+	ss.LastSeen = now
+	if secs < 0 {
+		secs = 0
+	}
+	if bytes < 0 {
+		bytes = 0
+	}
+	ss.LastSec += secs
+	ss.LastBytes += bytes
+	c, ok := s.db.Cards[normalizeCode(ss.Code)]
+	if !ok {
+		return ss.Code, false
+	}
+	c.UsedSec += secs
+	c.UsedBytes += bytes
+	s.dirty = true
+	p := Profile{}
+	for _, pp := range s.db.Profiles {
+		if pp.ID == c.ProfileID {
+			p = pp
+		}
+	}
+	ex := false
+	if p.UptimeMin > 0 && c.UsedSec >= int64(p.UptimeMin)*60 {
+		ex = true
+	}
+	if p.DataMB > 0 && c.UsedBytes >= int64(p.DataMB)*1024*1024 {
+		ex = true
+	}
+	return ss.Code, ex
+}
+
+func (s *Store) CloseSession(sessionID string, now int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if ss, ok := s.db.Sessions[sessionID]; ok {
+		ss.Active = false
+		ss.Ended = now
+		s.dirty = true
+	}
+}
+
+func (s *Store) SessionByMACAny(mac string) (*Session, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, ss := range s.db.Sessions {
+		if ss.Active && strings.EqualFold(ss.MAC, mac) {
+			cp := *ss
+			return &cp, true
+		}
+	}
+	return nil, false
+}
+
+func (s *Store) Settings() Settings {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.db.Settings
+}
+
+func (s *Store) SetSettings(st Settings) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.db.Settings = st
+	return s.saveLocked()
+}
+
+func (s *Store) Stats() map[string]int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now().Unix()
+	m := map[string]int{"total": 0, "new": 0, "active": 0, "used": 0, "expired": 0, "disabled": 0, "online": 0}
+	pm := map[string]Profile{}
+	for _, p := range s.db.Profiles {
+		pm[p.ID] = p
+	}
+	for _, c := range s.db.Cards {
+		m["total"]++
+		m[cardStatus(c, pm[c.ProfileID], now)]++
+	}
+	for _, ss := range s.db.Sessions {
+		if ss.Active {
+			m["online"]++
+		}
+	}
+	return m
+}

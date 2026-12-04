@@ -85,3 +85,24 @@ func TestWorkflowPublishesOpenwrtScripts(t *testing.T) {
 		}
 	}
 }
+
+// openNDS محتاج dnsmasq-full للـ walledgarden، ولازم التسطيب يوقف لو ده ناقص
+func TestInstallShRequiresDNSMasqFull(t *testing.T) {
+	b, err := os.ReadFile("../install.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sh := string(b)
+	for _, want := range []string{
+		"apk add dnsmasq-full",
+		"opkg install dnsmasq-full",
+		"dnsmasq_has_nftset",
+		"nftset",
+		"Unable to configure walledgarden",
+		"Dnsmasq reload failed",
+	} {
+		if !strings.Contains(sh, want) {
+			t.Fatalf("install.sh ناقص: %q", want)
+		}
+	}
+}

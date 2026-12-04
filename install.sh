@@ -132,6 +132,50 @@ NDSCTL_BIN="/usr/sbin/ndsctl"
 [ -x "$NDSCTL_BIN" ] || NDSCTL_BIN="$(command -v ndsctl || echo /usr/sbin/ndsctl)"
 say "openNDS موجود: $NDSCTL_BIN"
 
+# ---------- 2ب) dnsmasq-full
+# openNDS بيحط قائمة walledgarden في dnsmasq عن طريق nftset. dnsmasq العادي في
+# OpenWrt مش مبني بدعم nftset، فبيفشل بـ "Unable to configure walledgarden"
+# و"Dnsmasq reload failed" — وساعتها العملاء بيفضلوا Preauthenticated وبياخدوا
+# إنترنت كامل. فبنستبدله بـ dnsmasq-full.
+dnsmasq_has_nftset() {
+	if command -v dnsmasq >/dev/null 2>&1; then
+		dnsmasq --version 2>/dev/null | grep -qi "nftset"
+		return $?
+	fi
+	return 1
+}
+dnsmasq_full_installed() {
+	if command -v apk >/dev/null 2>&1; then
+		apk info -e dnsmasq-full >/dev/null 2>&1
+		return $?
+	fi
+	if command -v opkg >/dev/null 2>&1; then
+		opkg list-installed 2>/dev/null | grep -q "^dnsmasq-full "
+		return $?
+	fi
+	return 1
+}
+if dnsmasq_full_installed && dnsmasq_has_nftset; then
+	say "dnsmasq-full موجود وفيه nftset"
+else
+	say "بنسطّب dnsmasq-full (openNDS محتاجه للـ walledgarden)…"
+	if command -v apk >/dev/null 2>&1; then
+		apk del dnsmasq >/dev/null 2>&1 || true
+		apk add dnsmasq-full || die "تسطيب dnsmasq-full فشل — جرّب: apk add dnsmasq-full"
+	elif command -v opkg >/dev/null 2>&1; then
+		opkg remove dnsmasq >/dev/null 2>&1 || true
+		opkg install dnsmasq-full || die "تسطيب dnsmasq-full فشل — جرّب: opkg install dnsmasq-full"
+	else
+		die "مش لاقي apk ولا opkg"
+	fi
+	/etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
+	sleep 1
+	if ! dnsmasq_has_nftset; then
+		die "dnsmasq الموجود مش مبني بدعم nftset — openNDS مش هيقدر يظبط walledgarden والعملاء هياخدوا إنترنت من غير تسجيل. سطّب dnsmasq-full يدويًا وأعد المحاولة."
+	fi
+	say "dnsmasq-full اتسطّب وفيه nftset ✓"
+fi
+
 # ---------- 3) كلمة السر
 mkdir -p "$DIR"
 if [ -f "$CONF" ]; then
@@ -368,7 +412,15 @@ uci -q commit firewall
 /etc/init.d/hotspotd restart
 /etc/init.d/opennds enable
 /etc/init.d/opennds restart
-sleep 2
+sleep 3
+
+# ---------- 7) تأكيد إن البوابة بتمنع فعلًا
+# لو openNDS فشل في walledgarden، العملاء بيفضلوا Preauthenticated وبياخدوا
+# إنترنت كامل — يعني الكروت كلها بلا معنى. بنوقف ونقول السبب بدل ما نسيبها مفتوحة.
+if logread 2>/dev/null | tail -300 | grep -qE "Unable to configure walledgarden|Dnsmasq reload failed"; then
+	die "openNDS فشل في إعداد walledgarden (شوف: logread | grep -i walledgarden). من غيرها العملاء بياخدوا إنترنت قبل تسجيل الكارت. اتأكد إن dnsmasq-full مسطّب: apk info -e dnsmasq-full && dnsmasq --version | grep nftset — وبعدين /etc/init.d/opennds restart"
+fi
+say "walledgarden اتظبط — البوابة بتمنع غير المسجلين ✓"
 
 echo
 say "خلصنا ✅"

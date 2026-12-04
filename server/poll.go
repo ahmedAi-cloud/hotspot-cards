@@ -5,26 +5,20 @@ import (
 	"time"
 )
 
-type seenState struct {
-	secs  int64
-	bytes int64
-}
-
 func (s *Server) pollLoop(every time.Duration) {
 	if every < 5*time.Second {
 		every = 5 * time.Second
 	}
-	seen := map[string]seenState{}
 	lastSave := time.Now()
 	for {
 		time.Sleep(every)
 		clients, err := s.nds.Clients()
 		if err != nil {
-			s.ndsErr = err.Error()
+			s.setNdsErr(err.Error())
 			log.Printf("قراءة المتصلين: %v", err)
 			continue
 		}
-		s.ndsErr = ""
+		s.setNdsErr("")
 		now := time.Now().Unix()
 		present := map[string]bool{}
 		for mac, c := range clients {
@@ -39,27 +33,21 @@ func (s *Server) pollLoop(every time.Duration) {
 				secs = now - secs
 			}
 			bytes := (atoiSafe(c.Download) + atoiSafe(c.Upload)) * 1024
-			prev := seen[sess.ID]
-			dSec := secs - prev.secs
-			dBytes := bytes - prev.bytes
-			if dSec < 0 || dBytes < 0 {
-				dSec, dBytes = 0, 0
-			}
-			seen[sess.ID] = seenState{secs: secs, bytes: bytes}
-			code, exhausted := s.store.ApplyUsage(sess.ID, dSec, dBytes, now)
+			// ApplyUsage بيخصم الفرق عن آخر Snapshot محفوظ في الجلسة نفسها،
+			// فإعادة تشغيل الخدمة مش بتعيد حساب الجلسة من الأول.
+			code, exhausted := s.store.ApplyUsage(sess.ID, secs, bytes, now)
 			if exhausted {
 				log.Printf("الكارت %s خلص — قطع %s", code, macU)
 				if err := s.nds.Deauth(macU); err != nil {
 					log.Printf("قطع %s: %v", macU, err)
+					continue
 				}
 				s.store.CloseSession(sess.ID, now)
-				delete(seen, sess.ID)
 			}
 		}
 		for _, sess := range s.store.ActiveSessions() {
 			if !present[upperMAC(sess.MAC)] {
 				s.store.CloseSession(sess.ID, now)
-				delete(seen, sess.ID)
 			}
 		}
 		if time.Since(lastSave) > 30*time.Second {

@@ -46,11 +46,23 @@ if [ -n "$SRC" ] && [ -f "$SRC" ]; then
 	install -m 0755 "$SRC" "$PROG"
 else
 	TMP="/tmp/hotspotd.$$"
+	SUMS="/tmp/hotspotd-sums.$$"
 	say "بنحمّل البرنامج من GitHub…"
 	fetch "$BASE/$ASSET" "$TMP" || die "التحميل فشل. نزّل $ASSET من صفحة Releases وانقله بـ scp وشغّل: sh install.sh /tmp/$ASSET"
 	[ -s "$TMP" ] || die "الملف نزل فاضي"
+	# التحقق من البصمة: الملف لازم يطابق اللي في SHA256SUMS من نفس الإصدار
+	fetch "$BASE/SHA256SUMS" "$SUMS" || die "مش قادر أنزّل SHA256SUMS — مش هسطّب ملف مش متأكد منه"
+	WANT="$(grep " $ASSET\$" "$SUMS" | awk '{print $1}')"
+	[ -n "$WANT" ] || die "مفيش بصمة لـ $ASSET في SHA256SUMS"
+	if command -v sha256sum >/dev/null 2>&1; then
+		GOT="$(sha256sum "$TMP" | awk '{print $1}')"
+	else
+		GOT="$(sha256sum "$TMP" 2>/dev/null | awk '{print $1}')"
+	fi
+	[ "$GOT" = "$WANT" ] || die "البصمة مش مطابقة! المتوقع $WANT والموجود $GOT — مش هسطّب الملف ده"
+	say "البصمة سليمة ✓"
 	install -m 0755 "$TMP" "$PROG"
-	rm -f "$TMP"
+	rm -f "$TMP" "$SUMS"
 fi
 say "البرنامج اتسطب في $PROG"
 
@@ -90,13 +102,28 @@ fi
 [ -n "$TOKEN" ] || die "مش قادر أولّد كلمة سر"
 
 # ---------- 4) إعدادات الخدمة
+LAN_IP="$(uci -q get network.lan.ipaddr || echo 192.168.1.1)"
+case "$LAN_IP" in
+	*/*) LAN_IP="${LAN_IP%%/*}" ;;
+esac
+[ -n "$LAN_IP" ] || LAN_IP="192.168.1.1"
+# faskey: بناخده من إعدادات openNDS لو موجود، وإلا بنولّد واحد جديد
+FASKEY_OLD="$(uci -q get opennds.@opennds[0].faskey || true)"
+if [ -n "$FASKEY_OLD" ]; then
+	FASKEY="$FASKEY_OLD"
+else
+	FASKEY="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+fi
+say "عنوان الواجهة: $LAN_IP:8080"
+
 cat > "$CONF" <<EOF
-API_ADDR=":8080"
+API_ADDR="$LAN_IP:8080"
 FAS_ADDR=":2080"
 DB_PATH="$DIR/cards.db.json"
 NDSCTL="$NDSCTL_BIN"
 POLL_SECS="20"
 TOKEN="$TOKEN"
+FASKEY="$FASKEY"
 EOF
 chmod 600 "$CONF"
 
@@ -128,7 +155,6 @@ INITEOF
 
 # ---------- 5) إعدادات openNDS
 GW_IF="$(uci -q get network.lan.device || uci -q get network.lan.ifname || echo br-lan)"
-FASKEY="$( [ -n "${FASKEY:-}" ] && echo "$FASKEY" || (head -c 8 /dev/urandom | od -An -tx1 | tr -d ' \n') )"
 say "واجهة الشبكة الداخلية: $GW_IF"
 
 uci -q batch <<EOF
@@ -145,7 +171,32 @@ set opennds.@opennds[0].login_option_enabled='0'
 set opennds.@opennds[0].gatewayfqdn=''
 commit opennds
 EOF
-echo "FASKEY=\"$FASKEY\"" >> "$CONF"
+
+# ---------- 5ب) السماح للبرنامج بالوصول من جهاز الإدارة على الشبكة
+# openNDS بيقفل كل حاجة على الراوتر ما عدا خدمات التشغيل، فلازم نسمح ببورت 8080
+if ! uci -q get opennds.@opennds[0].users_to_router 2>/dev/null | grep -q "8080"; then
+	uci add_list opennds.@opennds[0].users_to_router='allow tcp port 8080'
+	uci commit opennds
+fi
+
+# قاعدة الفايروول: البورت 8080 من الشبكة الداخلية بس، ولو حطيت MAC الجهاز بيتقفل عليه
+uci -q batch <<EOF
+delete firewall.hotspotd_admin
+set firewall.hotspotd_admin=rule
+set firewall.hotspotd_admin.name='hotspot-cards admin'
+set firewall.hotspotd_admin.src='lan'
+set firewall.hotspotd_admin.proto='tcp'
+set firewall.hotspotd_admin.dest_port='8080'
+set firewall.hotspotd_admin.target='ACCEPT'
+commit firewall
+EOF
+if [ -n "${ADMIN_MAC:-}" ]; then
+	uci set firewall.hotspotd_admin.src_mac="$ADMIN_MAC"
+	uci commit firewall
+	say "البورت 8080 مفتوح لجهاز الإدارة بس: $ADMIN_MAC"
+else
+	warn "لو عايز تقفل البورت على جهاز واحد: ADMIN_MAC=AA:BB:CC:DD:EE:FF sh install.sh"
+fi
 
 # التسريع لازم يبقى مقفول وإلا السرعة والحدود مش هتتحكم
 uci -q set firewall.@defaults[0].flow_offloading='0'
@@ -160,7 +211,6 @@ uci -q commit firewall
 /etc/init.d/opennds restart
 sleep 2
 
-LAN_IP="$(uci -q get network.lan.ipaddr || echo 192.168.1.1)"
 echo
 say "خلصنا ✅"
 cat <<EOF

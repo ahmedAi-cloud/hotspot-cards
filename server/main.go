@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -15,12 +17,13 @@ var version = "1.0.0"
 
 func main() {
 	var (
-		apiAddr  = flag.String("api", ":8080", "عنوان واجهة البرنامج")
+		apiAddr  = flag.String("api", "127.0.0.1:8080", "عنوان واجهة البرنامج (LAN بس)")
 		fasAddr  = flag.String("fas", ":2080", "عنوان صفحة الدخول (openNDS FAS)")
 		dbPath   = flag.String("db", "/etc/hotspotd/cards.db.json", "ملف قاعدة الكروت")
 		token    = flag.String("token", "", "كلمة سر البرنامج")
 		ndsctl   = flag.String("ndsctl", "/usr/sbin/ndsctl", "مسار ndsctl")
 		pollSecs = flag.Int("poll", 20, "كل كام ثانية يقرأ المتصلين")
+		ndsConf  = flag.String("opennds-conf", "/etc/config/opennds", "ملف إعدادات openNDS (منه بنقرأ faskey)")
 	)
 	flag.Parse()
 
@@ -36,12 +39,30 @@ func main() {
 
 	store, err := NewStore(*dbPath)
 	if err != nil {
-		log.Fatalf("مشكلة في قاعدة البيانات: %v", err)
+		// ملف تالف: بنبعده ونبدأ بملف جديد بدل ما الخدمة تفضل تعيد التشغيل
+		bad := *dbPath + ".corrupt-" + time.Now().Format("20060102-150405")
+		if rerr := os.Rename(*dbPath, bad); rerr != nil {
+			log.Printf("تحذير: مش قادر أبعد الملف التالف: %v", rerr)
+		}
+		log.Printf("قاعدة البيانات كانت تالفة (%v) — اتنقلت لـ %s وبنبدأ من جديد", err, bad)
+		store, err = NewStore(*dbPath)
+		if err != nil {
+			log.Fatalf("مش قادر أفتح قاعدة البيانات: %v", err)
+		}
+	}
+	if store.recoveredFromBackup {
+		log.Printf("قاعدة البيانات اترجعت من النسخة الاحتياطية (.bak)")
 	}
 
 	nds := &NDS{Path: *ndsctl}
 
 	srv := &Server{store: store, nds: nds, token: *token, version: version}
+	srv.faskey, srv.fasSecure = readOpenNDSConfig(*ndsConf)
+	if srv.faskey == "" {
+		log.Printf("تحذير: مش لاقي faskey في %s — صفحة الدخول هتشتغل بس من غير hash openNDS", *ndsConf)
+	} else {
+		log.Printf("openNDS: faskey مقروء (fas_secure_enabled=%d)", srv.fasSecure)
+	}
 
 	apiMux := http.NewServeMux()
 	srv.routesAPI(apiMux)
@@ -89,4 +110,41 @@ func logRequests(next http.Handler) http.Handler {
 			log.Printf("%s %s %s %s", r.RemoteAddr, r.Method, r.URL.Path, time.Since(start).Round(time.Millisecond))
 		}
 	})
+}
+
+// readOpenNDSConfig: بيقرأ faskey و fas_secure_enabled من /etc/config/opennds
+// (UCI) أو من ملف بصيغة shell. مستخدمينه عشان نرجّع الـ hash اللي openNDS
+// بيستناه في fas_secure_enabled=1.
+func readOpenNDSConfig(path string) (string, int) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "", 0
+	}
+	key := ""
+	secure := 1
+	for _, line := range strings.Split(string(b), "\n") {
+		f := strings.Fields(strings.TrimSpace(line))
+		if len(f) < 2 {
+			continue
+		}
+		name := f[0]
+		val := strings.Trim(f[1], "'\"")
+		switch name {
+		case "option", "list":
+			if len(f) < 3 {
+				continue
+			}
+			name = f[1]
+			val = strings.Trim(f[2], "'\"")
+		}
+		switch name {
+		case "faskey", "FASKEY":
+			key = val
+		case "fas_secure_enabled", "FAS_SECURE_ENABLED":
+			if n, err := strconv.Atoi(val); err == nil {
+				secure = n
+			}
+		}
+	}
+	return key, secure
 }

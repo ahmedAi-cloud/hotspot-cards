@@ -47,13 +47,13 @@ func (n *NDS) run(args ...string) (string, error) {
 }
 
 // Auth authenticates a client. sessionMin 0 = unlimited, rates in kbps, quotas in kB.
-func (n *NDS) Auth(mac string, sessionMin, upKbps, downKbps, upQuotaKB, downQuotaKB int, custom string) error {
+func (n *NDS) Auth(mac string, sessionMin, upKbps, downKbps int, upQuotaKB, downQuotaKB int64, custom string) error {
 	_, err := n.run("auth", mac,
 		strconv.Itoa(sessionMin),
 		strconv.Itoa(upKbps),
 		strconv.Itoa(downKbps),
-		strconv.Itoa(upQuotaKB),
-		strconv.Itoa(downQuotaKB),
+		strconv.FormatInt(upQuotaKB, 10),
+		strconv.FormatInt(downQuotaKB, 10),
 		custom,
 	)
 	return err

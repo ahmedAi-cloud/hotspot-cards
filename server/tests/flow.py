@@ -1,11 +1,17 @@
 #!/usr/bin/env python3
 """End-to-end test of hotspotd against a stub ndsctl (no router needed)."""
-import base64, json, os, shutil, subprocess, sys, time, urllib.parse, urllib.request
+import base64, json, os, re, shutil, subprocess, sys, time, urllib.parse, urllib.request
 
 API = "http://127.0.0.1:18080"
 FAS = "http://127.0.0.1:12080"
 TOKEN = "test-secret"
-STUB = "/tmp/stub/ndsctl"
+STUB = os.environ.get("STUB_NDSCTL", "/tmp/stub/ndsctl")
+# السكربت الوهمي بيتسطّب لوحده عشان التست يشتغل من أي مكان (ومع CI)
+_HERE = os.path.dirname(os.path.abspath(__file__))
+os.makedirs(os.path.dirname(STUB), exist_ok=True)
+shutil.copyfile(os.path.join(_HERE, "stub_ndsctl.sh"), STUB)
+os.chmod(STUB, 0o755)
+BIN = os.environ.get("HOTSPOTD_BIN", "/tmp/hotspotd")
 STATE = "/tmp/stub/clients.json"
 CALLS = "/tmp/stub/calls.log"
 DB = "/tmp/stub/test.db.json"
@@ -30,18 +36,32 @@ def api(path, method="GET", body=None, token=TOKEN):
     except urllib.error.HTTPError as e:
         return e.code, json.loads(e.read().decode())
 
-def fas_get(mac, ip="10.5.50.12", origin="http://example.com/"):
+def fas_get(mac, ip="127.0.0.1", origin="http://example.com/"):
     raw = "clientip=%s, clientmac=%s, gatewayname=test, hid=abc123, gatewayaddress=192.168.1.1, authdir=/opennds_auth/, originurl=%s, clientif=br-lan" % (ip, mac, origin)
     b = base64.b64encode(raw.encode()).decode()
     with urllib.request.urlopen(FAS + "/fas?fas=" + urllib.parse.quote(b), timeout=10) as r:
-        return b, r.read().decode()
+        page = r.read().decode()
+    m = re.search(r'name="t" value="([^"]+)"', page)
+    return b, page, (m.group(1) if m else "")
 
-def fas_login(b, code):
-    data = urllib.parse.urlencode({"fas": b, "code": code}).encode()
+def fas_post(b, code, ticket="", ip="127.0.0.1"):
+    """يرجع (status, html) — مش بيرمي استثناء على 403."""
+    data = urllib.parse.urlencode({"fas": b, "code": code, "t": ticket}).encode()
     req = urllib.request.Request(FAS + "/login", data=data, method="POST")
     req.add_header("Content-Type", "application/x-www-form-urlencoded")
-    with urllib.request.urlopen(req, timeout=10) as r:
-        return r.read().decode()
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return r.status, r.read().decode()
+    except urllib.error.HTTPError as e:
+        return e.code, e.read().decode()
+
+def fas_login(b, code, ticket=""):
+    return fas_post(b, code, ticket)[1]
+
+def login(mac, code, ip="127.0.0.1", origin="http://example.com/"):
+    """GET التذكرة ثم POST بالكود — زي المتصفح بالظبط."""
+    b, _page, t = fas_get(mac, ip, origin)
+    return fas_post(b, code, t, ip)[1]
 
 def stub(*args):
     return subprocess.run([STUB] + list(args), capture_output=True, text=True).stdout
@@ -57,7 +77,7 @@ def reset():
 def main():
     reset()
     env = dict(os.environ, PATH="/usr/local/go/bin:" + os.environ.get("PATH", ""))
-    proc = subprocess.Popen(["/tmp/hotspotd", "-api", ":18080", "-fas", ":12080",
+    proc = subprocess.Popen([BIN, "-api", ":18080", "-fas", ":12080",
                              "-db", DB, "-token", TOKEN, "-ndsctl", STUB, "-poll", "3"],
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
     try:
@@ -90,21 +110,33 @@ def main():
         st, r = api("/api/cards?q=" + code)
         check("search by code", r["total"] == 1 and r["cards"][0]["status"] == "new", r)
         # 6 FAS page
-        b, page = fas_get("A4:2B:8C:11:03:9F")
+        b, page, ticket = fas_get("A4:2B:8C:11:03:9F")
         check("fas form page", "كود الكارت" in page and "اتصل" in page)
         # 7 wrong code
-        page = fas_login(b, "XXXX-XXXX")
+        page = fas_login(b, "XXXX-XXXX", ticket)
         check("wrong code rejected", "الكود غلط" in page)
+        # 7ب P0-1: POST من غير تذكرة مرفوض
+        st_bad, _ = fas_post(b, code, "")
+        check("POST without ticket refused (P0-1)", st_bad == 403, st_bad)
+        # 7ج P0-1: تذكرة صادرة لجهاز تاني مش بتنفع
+        b_other, _p, t_other = fas_get("AA:BB:CC:00:00:99")
+        st_other, _ = fas_post(b, code, t_other)
+        check("ticket bound to its own client (P0-1)", st_other == 403, st_other)
+        # 7د: originurl بـ javascript: ممنوع
+        _b3, page3, t3 = fas_get("AA:BB:CC:00:00:98", origin="javascript:alert(1)")
+        check("javascript: origin not used in href", "javascript:" not in page3, page3[:120])
         # 8 correct code
-        page = fas_login(b, code)
+        page = login("A4:2B:8C:11:03:9F", code)
         check("login success page", "تم الاتصال" in page, page[:200])
         auth_line = [l for l in calls().splitlines() if l.startswith("AUTH")]
         check("ndsctl auth called once", len(auth_line) == 1, auth_line)
         parts = auth_line[0].split()
         check("auth mac", parts[1] == "A4:2B:8C:11:03:9F", parts)
         check("auth sessiontimeout=1440 min", parts[2] == "1440", parts)
-        check("auth up=2048 down=4096 kbps", parts[3] == "2048" and parts[4] == "4096", parts)
+        check("auth up=4096 down=10240 kbps", parts[3] == "4096" and parts[4] == "10240", parts)
         check("auth download quota=1048576 kB", parts[6] == "1048576", parts)
+        check("auth upload quota not zero", parts[5] == "1048576", parts)
+        check("auth custom carries limits", parts[7].startswith("hc1|"), parts)
         # 9 card now active + first_used set
         st, r = api("/api/cards?q=" + code)
         c = r["cards"][0]
@@ -127,11 +159,11 @@ def main():
         check("auto deauth when card exhausted", len(deauths) >= 1, deauths)
         st, r = api("/api/cards?q=" + code)
         check("card marked used", r["cards"][0]["status"] == "used", r["cards"][0]["status"])
-        page = fas_login(b, code)
+        page = login("A4:2B:8C:11:03:9F", code)
         check("used card cannot login again", "خلص" in page, page[:120])
         # 13 kick by api
         code2 = codes[1]
-        page = fas_login(fas_get("AA:BB:CC:DD:EE:01")[0], code2)
+        page = login("AA:BB:CC:DD:EE:01", code2)
         check("second card login", "تم الاتصال" in page)
         st, r = api("/api/active")
         macs = [a["mac"] for a in r["active"]]
@@ -142,14 +174,14 @@ def main():
         check("kicked mac gone", all(a["mac"] != "AA:BB:CC:DD:EE:01" for a in r["active"]), r["active"])
         # 14 shared users = 1 (fresh card, first device stays connected)
         code3 = codes[3]
-        page = fas_login(fas_get("AA:BB:CC:DD:EE:06")[0], code3)
+        page = login("AA:BB:CC:DD:EE:06", code3)
         check("shared-users: first device ok", "تم الاتصال" in page, page[:120])
-        page = fas_login(fas_get("AA:BB:CC:DD:EE:07")[0], code3)
+        page = login("AA:BB:CC:DD:EE:07", code3)
         check("shared-users: second device blocked", "جهاز تاني" in page, page[:150])
         # 15 disable card
         st, r = api("/api/cards/%s/disable" % codes[2], "POST", {})
         check("disable card", st == 200)
-        page = fas_login(fas_get("AA:BB:CC:DD:EE:03")[0], codes[2])
+        page = login("AA:BB:CC:DD:EE:03", codes[2])
         check("disabled card blocked", "متوقف" in page, page[:150])
         st, r = api("/api/cards/%s/enable" % codes[2], "POST", {})
         check("enable card", st == 200)
@@ -159,20 +191,20 @@ def main():
         st, r = api("/api/cards?q=8YAN")
         check("imported code found", r["total"] == 1, r)
         # 17 time-limited profile: session timeout = remaining uptime
-        page = fas_login(fas_get("AA:BB:CC:DD:EE:04")[0], "8YAN-PSY9")
+        page = login("AA:BB:CC:DD:EE:04", "8YAN-PSY9")
         check("imported card logs in", "تم الاتصال" in page)
         auth2 = [l for l in calls().splitlines() if l.startswith("AUTH") and "8YAN-PSY9" not in l]
         # 18 settings
         st, r = api("/api/settings", "PUT", {"net_name": "شبكة النور", "phone": "01000000000", "note": "اكتب الكود"})
         check("save settings", st == 200 and r["settings"]["net_name"] == "شبكة النور")
-        b2, page = fas_get("AA:BB:CC:DD:EE:05")
+        b2, page, _t2 = fas_get("AA:BB:CC:DD:EE:05")
         check("fas shows net name", "شبكة النور" in page)
         # 19 backup
         st, r = api("/api/backup")
         check("backup dump", st == 200 and r["total"] >= 42, r.get("total"))
         # 20 persistence across restart
         proc.terminate(); proc.wait(timeout=10)
-        proc = subprocess.Popen(["/tmp/hotspotd", "-api", ":18080", "-fas", ":12080",
+        proc = subprocess.Popen([BIN, "-api", "127.0.0.1:18080", "-fas", "127.0.0.1:12080",
                                  "-db", DB, "-token", TOKEN, "-ndsctl", STUB, "-poll", "3"],
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
         time.sleep(1.2)

@@ -1055,9 +1055,21 @@ class _ProfileDialogState extends State<ProfileDialog> {
 
   int _n(TextEditingController c) => int.tryParse(c.text.trim()) ?? 0;
 
+  // سقف الأمان: 100 ميجا للعميل الواحد (102400 كيلوبت/ث)
+  static const int maxClientKbps = 102400;
+
   void _save() {
     if (_name.text.trim().isEmpty) {
       setState(() => _err = 'اسم البروفايل مطلوب');
+      return;
+    }
+    if (_n(_down) > maxClientKbps || _n(_up) > maxClientKbps) {
+      setState(() => _err =
+          'أقصى سرعة للعميل 100 ميجا (102400 كيلوبت/ث). اكتب 10240 لميجا 10 مثلًا.');
+      return;
+    }
+    if (_n(_down) < 0 || _n(_up) < 0) {
+      setState(() => _err = 'السرعة مش ممكن تكون بالسالب');
       return;
     }
     final p = Profile(
@@ -1105,6 +1117,16 @@ class _ProfileDialogState extends State<ProfileDialog> {
                       decoration: _dec('سرعة الرفع (كيلوبت/ث)'),
                       textInputAction: TextInputAction.next)),
             ]),
+            Padding(
+              padding: const EdgeInsets.only(top: 6, bottom: 2),
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: Text(
+                  '10240 = 10 ميجا · 20480 = 20 ميجا · أقصى حاجة 102400 (100 ميجا)',
+                  style: TextStyle(fontSize: 12, color: Colors.blueGrey.shade600),
+                ),
+              ),
+            ),
             const SizedBox(height: 10),
             Row(children: [
               Expanded(

@@ -25,6 +25,7 @@ start_service() {
 		-db "${DB_PATH:-/etc/hotspotd/cards.db.json}" \
 		-ndsctl "${NDSCTL:-/usr/sbin/ndsctl}" \
 		-poll "${POLL_SECS:-20}" \
+		-opennds-conf "${OPENNDS_CONF:-/etc/config/opennds}" \
 		-token "$TOKEN"
 	procd_set_param respawn 3600 5 0
 	procd_set_param stdout 1

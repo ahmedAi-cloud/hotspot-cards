@@ -25,6 +25,11 @@ jobs:
         with:
           go-version: '1.22'
           cache-dependency-path: server/go.mod
+      - name: test (host, race)
+        working-directory: server
+        run: |
+          go vet ./...
+          go test -race -count=1 ./...
       - name: build
         working-directory: server
         env:
@@ -33,7 +38,6 @@ jobs:
           GOARM: ${{ matrix.goarm }}
           CGO_ENABLED: '0'
         run: |
-          go vet ./...
           go build -trimpath -ldflags "-s -w -X main.version=${GITHUB_REF_NAME}" \
             -o "$GITHUB_WORKSPACE/${{ matrix.asset }}" .
       - uses: actions/upload-artifact@v4
@@ -41,6 +45,21 @@ jobs:
           name: ${{ matrix.asset }}
           path: ${{ matrix.asset }}
           if-no-files-found: error
+
+  flow-test:
+    name: flow test (stub ndsctl)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+          cache-dependency-path: server/go.mod
+      - name: build host binary
+        working-directory: server
+        run: go build -o /tmp/hotspotd .
+      - name: run end-to-end flow
+        run: python3 server/tests/flow.py
 
   windows-app:
     name: windows app
@@ -84,10 +103,13 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      - name: add scripts
+      - name: add scripts and checksums
         run: |
           cp install.sh uninstall.sh dist/
-          ls -lh dist
+          cd dist
+          sha256sum hotspotd-linux-* > SHA256SUMS
+          cat SHA256SUMS
+          ls -lh
       - uses: softprops/action-gh-release@v2
         with:
           files: dist/*

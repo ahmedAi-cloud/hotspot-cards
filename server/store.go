@@ -49,6 +49,12 @@ type Session struct {
 	LastBytes int64  `json:"last_bytes"`
 	LimitSec  int64  `json:"limit_sec"`
 	LimitByts int64  `json:"limit_bytes"`
+	SnapSec   int64  `json:"snap_sec"`
+	SnapBytes int64  `json:"snap_bytes"`
+	RateUp    int    `json:"rate_up"`
+	RateDown  int    `json:"rate_down"`
+	QuotaUpKB int64  `json:"quota_up_kb"`
+	QuotaDnKB int64  `json:"quota_dn_kb"`
 	Active    bool   `json:"active"`
 	Ended     int64  `json:"ended"`
 }
@@ -69,6 +75,7 @@ type Settings struct {
 }
 
 type Store struct {
+	recoveredFromBackup bool
 	mu      sync.Mutex
 	path    string
 	db      DB
@@ -81,8 +88,17 @@ func NewStore(path string) (*Store, error) {
 	s.db = DB{Version: 1, Cards: map[string]*Card{}, Sessions: map[string]*Session{}}
 	b, err := os.ReadFile(path)
 	if err == nil {
-		if err := json.Unmarshal(b, &s.db); err != nil {
-			return nil, fmt.Errorf("قاعدة البيانات تالفة: %w", err)
+		if uerr := json.Unmarshal(b, &s.db); uerr != nil {
+			ok := false
+			if bb, berr := os.ReadFile(path + ".bak"); berr == nil {
+				if json.Unmarshal(bb, &s.db) == nil {
+					ok = true
+					s.recoveredFromBackup = true
+				}
+			}
+			if !ok {
+				return nil, fmt.Errorf("قاعدة البيانات تالفة: %w", uerr)
+			}
 		}
 	}
 	if s.db.Cards == nil {
@@ -110,9 +126,9 @@ func NewStore(path string) (*Store, error) {
 func seedProfiles() []Profile {
 	now := time.Now().Unix()
 	return []Profile{
-		{ID: "p-1g-day", Name: "1 جيجا / يوم", DownKbps: 4096, UpKbps: 2048, SessionMin: 1440, UptimeMin: 1440, DataMB: 1024, ValidityDays: 1, SharedUsers: 1, Price: 10, CreatedAt: now},
-		{ID: "p-2g-week", Name: "2 جيجا / أسبوع", DownKbps: 6144, UpKbps: 2048, SessionMin: 720, UptimeMin: 4320, DataMB: 2048, ValidityDays: 7, SharedUsers: 1, Price: 15, CreatedAt: now},
-		{ID: "p-10g-month", Name: "10 جيجا / شهر", DownKbps: 10240, UpKbps: 4096, SessionMin: 1440, UptimeMin: 14400, DataMB: 10240, ValidityDays: 30, SharedUsers: 2, Price: 100, CreatedAt: now},
+		{ID: "p-1g-day", Name: "1 جيجا / يوم", DownKbps: 10240, UpKbps: 4096, SessionMin: 1440, UptimeMin: 1440, DataMB: 1024, ValidityDays: 1, SharedUsers: 1, Price: 10, CreatedAt: now},
+		{ID: "p-2g-week", Name: "2 جيجا / أسبوع", DownKbps: 25600, UpKbps: 8192, SessionMin: 720, UptimeMin: 4320, DataMB: 2048, ValidityDays: 7, SharedUsers: 1, Price: 15, CreatedAt: now},
+		{ID: "p-10g-month", Name: "10 جيجا / شهر", DownKbps: 51200, UpKbps: 16384, SessionMin: 1440, UptimeMin: 14400, DataMB: 10240, ValidityDays: 30, SharedUsers: 2, Price: 100, CreatedAt: now},
 	}
 }
 
@@ -124,6 +140,9 @@ func (s *Store) saveLocked() error {
 	}
 	if err := os.WriteFile(tmp, b, 0o600); err != nil {
 		return err
+	}
+	if _, statErr := os.Stat(s.path); statErr == nil {
+		_ = os.Rename(s.path, s.path+".bak")
 	}
 	if err := os.Rename(tmp, s.path); err != nil {
 		return err
@@ -160,11 +179,20 @@ func (s *Store) Profile(id string) (Profile, bool) {
 	return Profile{}, false
 }
 
+// MaxClientKbps هو أقصى سرعة للعميل الواحد (100 ميجا). الإجمالي بيحدده خط الإنترنت نفسه.
+const MaxClientKbps = 100 * 1024
+
 func (s *Store) UpsertProfile(p Profile) (Profile, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if strings.TrimSpace(p.Name) == "" {
 		return Profile{}, errors.New("اسم البروفايل مطلوب")
+	}
+	if p.DownKbps < 0 || p.UpKbps < 0 || p.SessionMin < 0 || p.UptimeMin < 0 || p.DataMB < 0 || p.ValidityDays < 0 {
+		return Profile{}, errors.New("القيم مش ممكن تكون بالسالب")
+	}
+	if p.DownKbps > MaxClientKbps || p.UpKbps > MaxClientKbps {
+		return Profile{}, fmt.Errorf("أقصى سرعة للعميل %d ميجا (التحميل والرفع)", MaxClientKbps/1024)
 	}
 	if p.SharedUsers <= 0 {
 		p.SharedUsers = 1
@@ -213,11 +241,25 @@ func (s *Store) DeleteProfile(id string) error {
 
 // ---------------- cards ----------------
 
+// normalizeCode: المفتاح المخزّن للكود. بيوحّد الأرقام العربية واللاتينية
+// وبيصلّح الأخطاء الشائعة في القراءة: O مكان 0، و I/L مكان 1.
 func normalizeCode(c string) string {
 	c = strings.ToUpper(strings.TrimSpace(c))
+	c = strings.Map(func(r rune) rune {
+		switch {
+		case r >= '٠' && r <= '٩': // ٠-٩
+			return '0' + (r - '٠')
+		case r >= '۰' && r <= '۹': // ۰-۹ فارسی
+			return '0' + (r - '۰')
+		}
+		return r
+	}, c)
 	c = strings.ReplaceAll(c, " ", "")
 	c = strings.ReplaceAll(c, "-", "")
 	c = strings.ReplaceAll(c, "–", "")
+	c = strings.ReplaceAll(c, "O", "0")
+	c = strings.ReplaceAll(c, "I", "1")
+	c = strings.ReplaceAll(c, "L", "1")
 	return c
 }
 
@@ -246,6 +288,8 @@ func (s *Store) CardCountByProfile(id string) int {
 
 type CardFilter struct {
 	Q       string
+	Exact   string
+	Batch   string
 	Status  string
 	Profile string
 	Limit   int
@@ -313,6 +357,12 @@ func (s *Store) Cards(f CardFilter) ([]CardView, int) {
 	q := normalizeCode(f.Q)
 	out := make([]CardView, 0, 32)
 	for _, c := range s.db.Cards {
+		if f.Exact != "" && normalizeCode(c.Code) != normalizeCode(f.Exact) {
+			continue
+		}
+		if f.Batch != "" && c.Batch != f.Batch {
+			continue
+		}
 		p := pm[c.ProfileID]
 		st := cardStatus(c, p, now)
 		if f.Status != "" && f.Status != "all" && st != f.Status {
@@ -344,7 +394,7 @@ func (s *Store) Cards(f CardFilter) ([]CardView, int) {
 	return out, total
 }
 
-const codeAlphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
+const codeAlphabet = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
 
 func randToken(n int) string {
 	b := make([]byte, n)
@@ -375,6 +425,12 @@ func (s *Store) GenerateCards(profileID string, count int, batch, note string, l
 	defer s.mu.Unlock()
 	if count <= 0 || count > 5000 {
 		return nil, errors.New("العدد لازم يكون بين 1 و 5000")
+	}
+	if lenChars == 0 {
+		lenChars = 8
+	}
+	if lenChars < 4 || lenChars > 12 {
+		return nil, errors.New("طول الكود لازم يكون بين 4 و 12")
 	}
 	ok := false
 	for _, p := range s.db.Profiles {
@@ -418,6 +474,12 @@ func (s *Store) ImportCards(profileID string, codes []string, note string) (adde
 	if !ok {
 		return nil, nil, errors.New("البروفايل مش موجود")
 	}
+	if len(codes) == 0 {
+		return nil, nil, errors.New("مفيش أكواد")
+	}
+	if len(codes) > 5000 {
+		return nil, nil, errors.New("أقصى عدد في المرة 5000 كود")
+	}
 	now := time.Now().Unix()
 	for _, raw := range codes {
 		code := strings.ToUpper(strings.TrimSpace(raw))
@@ -449,7 +511,16 @@ func (s *Store) SetCardDisabled(code string, disabled bool) error {
 func (s *Store) DeleteCard(code string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	delete(s.db.Cards, normalizeCode(code))
+	key := normalizeCode(code)
+	if _, ok := s.db.Cards[key]; !ok {
+		return errors.New("الكارت مش موجود")
+	}
+	for _, ss := range s.db.Sessions {
+		if ss.Active && normalizeCode(ss.Code) == key {
+			return errors.New("الكارت متصل دلوقتي — اقطعه الأول")
+		}
+	}
+	delete(s.db.Cards, key)
 	return s.saveLocked()
 }
 
@@ -545,6 +616,32 @@ func (s *Store) LoginCard(code, mac, ip string, now int64) (Session, error) {
 	if limitBytes < 0 {
 		limitBytes = 0
 	}
+	// السرعة والداتا بتتقسم على جلسات الكارت المفتوحة في نفس الوقت،
+	// فكارت على جهازين مش بياخد ضعف السرعة ولا ضعف الداتا.
+	share := int64(active + 1)
+	quotaKB := int64(0)
+	if limitBytes > 0 {
+		quotaKB = limitBytes / 1024 / share
+		if quotaKB < 1 {
+			quotaKB = 1 // مش بنبعت صفر أبدًا لكارت لسه فيه داتا
+		}
+	}
+	rateUp := p.UpKbps
+	rateDown := p.DownKbps
+	if share > 1 {
+		if rateUp > 0 {
+			rateUp = int(int64(rateUp) / share)
+			if rateUp < 64 {
+				rateUp = 64
+			}
+		}
+		if rateDown > 0 {
+			rateDown = int(int64(rateDown) / share)
+			if rateDown < 64 {
+				rateDown = 64
+			}
+		}
+	}
 	if c.FirstUsed == 0 {
 		c.FirstUsed = now
 	}
@@ -557,6 +654,10 @@ func (s *Store) LoginCard(code, mac, ip string, now int64) (Session, error) {
 		LastSeen:  now,
 		LimitSec:  limitSec,
 		LimitByts: limitBytes,
+		RateUp:    rateUp,
+		RateDown:  rateDown,
+		QuotaUpKB: quotaKB,
+		QuotaDnKB: quotaKB,
 		Active:    true,
 	}
 	s.db.Sessions[sess.ID] = sess
@@ -566,8 +667,10 @@ func (s *Store) LoginCard(code, mac, ip string, now int64) (Session, error) {
 	return *sess, nil
 }
 
-// ApplyUsage adds a delta of usage to the card behind a session.
-func (s *Store) ApplyUsage(sessionID string, secs, bytes int64, now int64) (code string, exhausted bool) {
+// ApplyUsage takes the raw cumulative counters from ndsctl and adds only the
+// difference from the last snapshot stored on the session, so a service restart
+// (or a procd respawn) never recounts a session.
+func (s *Store) ApplyUsage(sessionID string, rawSec, rawBytes int64, now int64) (code string, exhausted bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	ss, ok := s.db.Sessions[sessionID]
@@ -575,12 +678,22 @@ func (s *Store) ApplyUsage(sessionID string, secs, bytes int64, now int64) (code
 		return "", false
 	}
 	ss.LastSeen = now
+	if rawSec < 0 {
+		rawSec = 0
+	}
+	if rawBytes < 0 {
+		rawBytes = 0
+	}
+	secs := rawSec - ss.SnapSec
+	bytes := rawBytes - ss.SnapBytes
 	if secs < 0 {
-		secs = 0
+		secs = rawSec // جلسة جديدة في openNDS لنفس الجهاز
 	}
 	if bytes < 0 {
-		bytes = 0
+		bytes = rawBytes
 	}
+	ss.SnapSec = rawSec
+	ss.SnapBytes = rawBytes
 	ss.LastSec += secs
 	ss.LastBytes += bytes
 	c, ok := s.db.Cards[normalizeCode(ss.Code)]

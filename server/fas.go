@@ -1,11 +1,15 @@
 package main
 
 import (
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 	"html"
 	"log"
+	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -15,23 +19,26 @@ type fasInfo struct {
 	ClientIP  string
 	ClientMAC string
 	Gateway   string
+	GatewayIP string
+	AuthDir   string
 	OriginURL string
 	HID       string
 	Raw       string
 }
 
+// parseFAS: المستوى 1 بيبعت الـ query string base64، والمستوى 0 بيبعتها خام.
 func parseFAS(raw string) fasInfo {
 	info := fasInfo{Raw: raw}
 	s := strings.ReplaceAll(raw, " ", "+")
-	dec, err := base64.StdEncoding.DecodeString(s)
-	if err != nil {
-		if dec2, err2 := base64.RawStdEncoding.DecodeString(s); err2 == nil {
-			dec = dec2
-		} else {
-			return info
-		}
+	text := ""
+	if dec, err := base64.StdEncoding.DecodeString(s); err == nil {
+		text = string(dec)
+	} else if dec2, err2 := base64.RawStdEncoding.DecodeString(s); err2 == nil {
+		text = string(dec2)
+	} else if strings.Contains(raw, "clientip=") {
+		text = raw
 	}
-	for _, part := range strings.Split(string(dec), ", ") {
+	for _, part := range strings.Split(text, ", ") {
 		kv := strings.SplitN(part, "=", 2)
 		if len(kv) != 2 {
 			continue
@@ -43,6 +50,10 @@ func parseFAS(raw string) fasInfo {
 			info.ClientMAC = strings.ToUpper(kv[1])
 		case "gatewayname":
 			info.Gateway = kv[1]
+		case "gatewayaddress":
+			info.GatewayIP = kv[1]
+		case "authdir":
+			info.AuthDir = kv[1]
 		case "originurl":
 			info.OriginURL = kv[1]
 		case "hid":
@@ -51,6 +62,75 @@ func parseFAS(raw string) fasInfo {
 	}
 	return info
 }
+
+// ---------- تذاكر الدخول ----------
+// كل GET بيعمل تذكرة مؤقتة (hid + mac + ip + صلاحية دقيقة). الـ POST مبيتقبلش
+// غير بتذكرة من التذاكر اللي إحنا أصدرناها، ولازم الـ IP اللي باعت يطابق الـ IP
+// اللي في البلوب — كده أي حد يعمل POST مزوّر من بره الشبكة مبيعديش.
+
+type fasTicket struct {
+	hid      string
+	mac      string
+	ip       string
+	exp      int64
+	attempts int
+}
+
+func (s *Server) issueTicket(info fasInfo) string {
+	tid := randToken(24)
+	s.ticketsMu.Lock()
+	defer s.ticketsMu.Unlock()
+	if s.tickets == nil {
+		s.tickets = map[string]*fasTicket{}
+	}
+	now := time.Now().Unix()
+	for k, t := range s.tickets {
+		if t.exp < now || len(s.tickets) > 5000 {
+			delete(s.tickets, k)
+		}
+	}
+	s.tickets[tid] = &fasTicket{hid: info.HID, mac: info.ClientMAC, ip: info.ClientIP, exp: now + 300}
+	return tid
+}
+
+// useTicket: بيتأكد من التذكرة. بيرجع التذكرة لو سليمة، وبيزوّد عدّاد المحاولات.
+// التذكرة بتتحرق بعد 10 محاولات غلط أو لما الكود ينجح.
+func (s *Server) useTicket(tid string, info fasInfo) (*fasTicket, bool) {
+	s.ticketsMu.Lock()
+	defer s.ticketsMu.Unlock()
+	t, ok := s.tickets[tid]
+	if !ok || t == nil {
+		return nil, false
+	}
+	now := time.Now().Unix()
+	if t.exp < now {
+		delete(s.tickets, tid)
+		return nil, false
+	}
+	if t.mac != info.ClientMAC || t.ip != info.ClientIP || t.hid != info.HID {
+		return nil, false
+	}
+	if t.attempts >= 10 {
+		return nil, false
+	}
+	t.attempts++
+	return t, true
+}
+
+func (s *Server) burnTicket(tid string) {
+	s.ticketsMu.Lock()
+	delete(s.tickets, tid)
+	s.ticketsMu.Unlock()
+}
+
+func remoteHost(addr string) string {
+	if h, _, err := net.SplitHostPort(addr); err == nil {
+		return h
+	}
+	return addr
+}
+
+// ---------- الصفحات ----------
 
 func (s *Server) routesFAS(m *http.ServeMux) {
 	m.HandleFunc("GET /{$}", s.handleFASGet)
@@ -81,8 +161,7 @@ func pageEnd() string { return `</div></body></html>` }
 
 func (s *Server) handleFASGet(w http.ResponseWriter, r *http.Request) {
 	st := s.store.Settings()
-	raw := r.URL.Query().Get("fas")
-	info := parseFAS(raw)
+	info := parseFAS(r.URL.Query().Get("fas"))
 	if info.ClientMAC == "" {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		fmt.Fprintf(w, fasHead+"<h1>%s</h1><p class=\"sub\">افتح الصفحة من الشبكة بعد ما تتوصل بالواي فاي.</p>"+pageEnd(),
@@ -90,13 +169,14 @@ func (s *Server) handleFASGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if sess, ok := s.store.ActiveSessionByMAC(info.ClientMAC); ok {
-		s.renderDone(w, st, info, sess.Code, "انت متصل بالفعل بالكارت "+sess.Code)
+		s.renderDone(w, st, info, sess.Code, "انت متصل بالفعل بالكارت "+sess.Code, "")
 		return
 	}
-	s.renderForm(w, st, info, "")
+	tid := s.issueTicket(info)
+	s.renderForm(w, st, info, tid, "")
 }
 
-func (s *Server) renderForm(w http.ResponseWriter, st Settings, info fasInfo, errMsg string) {
+func (s *Server) renderForm(w http.ResponseWriter, st Settings, info fasInfo, tid, errMsg string) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	var b strings.Builder
 	fmt.Fprintf(&b, fasHead, html.EscapeString(st.NetName))
@@ -106,9 +186,10 @@ func (s *Server) renderForm(w http.ResponseWriter, st Settings, info fasInfo, er
 	}
 	fmt.Fprintf(&b, `<form method="post" action="/login" autocomplete="off">
 <input type="hidden" name="fas" value="%s">
+<input type="hidden" name="t" value="%s">
 <label>كود الكارت</label>
-<input type="text" name="code" inputmode="text" autocapitalize="characters" autocomplete="off" autofocus placeholder="XXXX-XXXX" maxlength="20">
-<button type="submit">اتصل</button></form>`, html.EscapeString(info.Raw))
+<input type="text" name="code" dir="ltr" inputmode="text" autocapitalize="characters" autocomplete="off" spellcheck="false" autofocus placeholder="XXXX-XXXX" maxlength="20">
+<button type="submit">اتصل</button></form>`, html.EscapeString(info.Raw), html.EscapeString(tid))
 	if st.Note != "" {
 		fmt.Fprintf(&b, "<div class=\"note\">%s</div>", html.EscapeString(st.Note))
 	}
@@ -120,12 +201,34 @@ func (s *Server) renderForm(w http.ResponseWriter, st Settings, info fasInfo, er
 	_, _ = w.Write([]byte(b.String()))
 }
 
-func (s *Server) renderDone(w http.ResponseWriter, st Settings, info fasInfo, code, msg string) {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	redir := info.OriginURL
-	if redir == "" {
-		redir = "http://connectivitycheck.gstatic.com/generate_204"
+// safeRedir: href للـ originurl بس لو http/https. أي scheme تاني (javascript:, data:)
+// بيترجع لصفحة الفحص الافتراضية.
+func safeRedir(raw string) string {
+	if raw == "" {
+		return "http://connectivitycheck.gstatic.com/generate_204"
 	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "http://connectivitycheck.gstatic.com/generate_204"
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return "http://connectivitycheck.gstatic.com/generate_204"
+	}
+	return raw
+}
+
+// rhid: الـ hash اللي openNDS بيستناه في fas_secure_enabled=1
+func (s *Server) rhid(hid string) string {
+	if s.faskey == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(hid + s.faskey))
+	return hex.EncodeToString(sum[:])
+}
+
+func (s *Server) renderDone(w http.ResponseWriter, st Settings, info fasInfo, code, msg, rhid string) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	redir := safeRedir(info.OriginURL)
 	var b strings.Builder
 	fmt.Fprintf(&b, fasHead, html.EscapeString(st.NetName))
 	fmt.Fprintf(&b, "<h1>تم الاتصال</h1><div class=\"ok\">%s</div>", html.EscapeString(msg))
@@ -145,27 +248,51 @@ func (s *Server) renderDone(w http.ResponseWriter, st Settings, info fasInfo, co
 	}
 	fmt.Fprintf(&b, `<div class="note">لو الإنترنت لسه مش شغال، اقفل الصفحة وافتحها تاني.</div>
 <a href="%s"><button>كمّل التصفح</button></a>`, html.EscapeString(redir))
+	if rhid != "" {
+		fmt.Fprintf(&b, `<div class="note" data-rhid="%s">خلاص، اتصلت.</div>`, html.EscapeString(rhid))
+	}
 	fmt.Fprintf(&b, "<div class=\"meta\"><span>%s</span><span>%s</span></div>", html.EscapeString(info.ClientIP), html.EscapeString(info.ClientMAC))
 	b.WriteString(pageEnd())
 	_, _ = w.Write([]byte(b.String()))
 }
 
-func (s *Server) rateLimited(mac string) bool {
+// ---------- حد المحاولات: الغلط بس ----------
+
+func (s *Server) tooManyFailures(ip string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.attempts == nil {
 		s.attempts = map[string][]int64{}
 	}
 	now := time.Now().Unix()
-	keep := s.attempts[mac][:0]
-	for _, t := range s.attempts[mac] {
+	keep := s.attempts[ip][:0]
+	for _, t := range s.attempts[ip] {
 		if now-t < 600 {
 			keep = append(keep, t)
 		}
 	}
-	keep = append(keep, now)
-	s.attempts[mac] = keep
-	return len(keep) > 15
+	s.attempts[ip] = keep
+	return len(keep) >= 10
+}
+
+func (s *Server) noteFailure(ip string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.attempts == nil {
+		s.attempts = map[string][]int64{}
+	}
+	s.attempts[ip] = append(s.attempts[ip], time.Now().Unix())
+}
+
+func (s *Server) clearFailures(ip string) {
+	s.mu.Lock()
+	delete(s.attempts, ip)
+	s.mu.Unlock()
+}
+
+// customField: البيانات اللي بتوصل BinAuth مع الجلسة
+func customField(sess Session, code string) string {
+	return fmt.Sprintf("hc1|%s|%d|%d|%d|%d", code, sess.RateUp, sess.RateDown, sess.QuotaUpKB, sess.QuotaDnKB)
 }
 
 func (s *Server) handleFASLogin(w http.ResponseWriter, r *http.Request) {
@@ -176,39 +303,61 @@ func (s *Server) handleFASLogin(w http.ResponseWriter, r *http.Request) {
 	st := s.store.Settings()
 	info := parseFAS(r.PostFormValue("fas"))
 	code := strings.TrimSpace(r.PostFormValue("code"))
-	if info.ClientMAC == "" || code == "" {
-		s.renderForm(w, st, info, "اكتب الكود الأول")
+	tid := r.PostFormValue("t")
+	if info.ClientMAC == "" || info.ClientIP == "" {
+		s.renderForm(w, st, info, "", "افتح الصفحة من الشبكة الأول")
 		return
 	}
-	if s.rateLimited(info.ClientMAC) {
-		s.renderForm(w, st, info, "محاولات كتير، استنى شوية وجرب تاني")
+	// P0-1: الـ POST لازم ييجي من نفس الـ IP اللي في البلوب
+	if host := remoteHost(r.RemoteAddr); host != "" && host != info.ClientIP {
+		log.Printf("محاولة دخول مرفوضة: الطلب من %s والبلوب بيقول %s", host, info.ClientIP)
+		http.Error(w, "طلب غير صالح", 403)
+		return
+	}
+	// P0-1: ولازم يكون معاه تذكرة أصدرناها إحنا في GET
+	t, ok := s.useTicket(tid, info)
+	if !ok {
+		log.Printf("محاولة دخول من غير تذكرة صالحة من %s", info.ClientIP)
+		s.noteFailure(info.ClientIP)
+		http.Error(w, "الصفحة قديمة، حدّثها وجرب تاني", 403)
+		return
+	}
+	if code == "" {
+		s.renderForm(w, st, info, tid, "اكتب الكود الأول")
+		return
+	}
+	if s.tooManyFailures(info.ClientIP) {
+		s.renderForm(w, st, info, tid, "محاولات كتير غلط، استنى ١٠ دقايق وجرب تاني")
 		return
 	}
 	now := time.Now().Unix()
 	sess, err := s.store.LoginCard(code, info.ClientMAC, info.ClientIP, now)
 	if err != nil {
-		s.renderForm(w, st, info, err.Error())
+		s.noteFailure(info.ClientIP)
+		s.renderForm(w, st, info, tid, err.Error())
 		return
 	}
-	c, _ := s.store.Card(sess.Code)
-	p, _ := s.store.Profile(c.ProfileID)
+	s.clearFailures(info.ClientIP)
+	s.burnTicket(tid)
+	_ = t
 
 	sessionMin := int(sess.LimitSec / 60)
 	if sess.LimitSec > 0 && sess.LimitSec%60 != 0 {
 		sessionMin++
 	}
-	downQuotaKB := 0
-	if sess.LimitByts > 0 {
-		downQuotaKB = int(sess.LimitByts / 1024)
-	}
-	if err := s.nds.Auth(info.ClientMAC, sessionMin, p.UpKbps, p.DownKbps, 0, downQuotaKB, base64.StdEncoding.EncodeToString([]byte(sess.Code))); err != nil {
+	// الحدود بقت من الجلسة نفسها: السرعة والداتا مقسومة على أجهزة الكارت،
+	// وفيه quota للرفع والتحميل ومش بنبعت صفر لكارت لسه فيه داتا.
+	custom := customField(sess, sess.Code)
+	if err := s.nds.Auth(info.ClientMAC, sessionMin, sess.RateUp, sess.RateDown, sess.QuotaUpKB, sess.QuotaDnKB, custom); err != nil {
 		log.Printf("auth %s: %v", info.ClientMAC, err)
 		s.store.CloseSession(sess.ID, now)
-		s.renderForm(w, st, info, "مش قادر أفتح الإنترنت دلوقتي، جرب تاني")
+		s.renderForm(w, st, info, s.issueTicket(info), "مش قادر أفتح الإنترنت دلوقتي، جرب تاني")
 		return
 	}
+	c, _ := s.store.Card(sess.Code)
+	p, _ := s.store.Profile(c.ProfileID)
 	log.Printf("اتصل %s بالكارت %s (باقة %s)", info.ClientMAC, sess.Code, p.Name)
-	s.renderDone(w, st, info, sess.Code, "الكارت "+sess.Code+" شغال")
+	s.renderDone(w, st, info, sess.Code, "الكارت "+sess.Code+" شغال", s.rhid(info.HID))
 }
 
 func humanBytes(b int64) string {

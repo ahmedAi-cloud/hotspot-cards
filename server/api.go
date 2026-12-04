@@ -19,6 +19,11 @@ type Server struct {
 	mu       sync.Mutex
 	ndsErr   string
 	attempts map[string][]int64
+
+	ticketsMu sync.Mutex
+	tickets   map[string]*fasTicket
+	faskey    string
+	fasSecure int
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
@@ -31,10 +36,23 @@ func writeErr(w http.ResponseWriter, code int, msg string) {
 	writeJSON(w, code, map[string]any{"ok": false, "error": msg})
 }
 
+func (s *Server) setNdsErr(msg string) {
+	s.mu.Lock()
+	s.ndsErr = msg
+	s.mu.Unlock()
+}
+
+func (s *Server) getNdsErr() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.ndsErr
+}
+
+// authOK: التوكن في الهيدر بس. ممنوع من query string عشان ميتسجلش في اللوجات.
 func (s *Server) authOK(r *http.Request) bool {
 	got := r.Header.Get("X-Token")
 	if got == "" {
-		got = r.URL.Query().Get("token")
+		got = strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 	}
 	if got == "" {
 		return false
@@ -72,6 +90,8 @@ func (s *Server) routesAPI(m *http.ServeMux) {
 	m.HandleFunc("POST /api/cards/{code}/disable", guard(s.handleCardDisable(true)))
 	m.HandleFunc("POST /api/cards/{code}/enable", guard(s.handleCardDisable(false)))
 	m.HandleFunc("DELETE /api/cards/{code}", guard(s.handleCardDelete))
+
+	m.HandleFunc("GET /api/cards/batch/{batch}", guard(s.handleCardsByBatch))
 
 	m.HandleFunc("GET /api/active", guard(s.handleActive))
 	m.HandleFunc("POST /api/active/{mac}/kick", guard(s.handleKick))
@@ -140,7 +160,8 @@ func (s *Server) handleCardsList(w http.ResponseWriter, r *http.Request) {
 		limit = 200
 	}
 	cards, total := s.store.Cards(CardFilter{
-		Q: q.Get("q"), Status: q.Get("status"), Profile: q.Get("profile"),
+		Q: q.Get("q"), Exact: q.Get("code"), Batch: q.Get("batch"),
+		Status: q.Get("status"), Profile: q.Get("profile"),
 		Limit: limit, Offset: offset,
 	})
 	writeJSON(w, 200, map[string]any{"ok": true, "cards": cards, "total": total})
@@ -184,6 +205,17 @@ func (s *Server) handleCardsImport(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"ok": true, "added": added, "skipped": skipped, "added_count": len(added)})
 }
 
+// handleCardsByBatch: إعادة طبع باتش كامل من غير ما البرنامج يفتكر الأكواد في الذاكرة
+func (s *Server) handleCardsByBatch(w http.ResponseWriter, r *http.Request) {
+	batch := r.PathValue("batch")
+	cards, total := s.store.Cards(CardFilter{Batch: batch, Limit: 0})
+	if total == 0 {
+		writeErr(w, 404, "الباتش مش موجود")
+		return
+	}
+	writeJSON(w, 200, map[string]any{"ok": true, "batch": batch, "cards": cards, "total": total})
+}
+
 func (s *Server) handleCardGet(w http.ResponseWriter, r *http.Request) {
 	code := r.PathValue("code")
 	c, ok := s.store.Card(code)
@@ -191,7 +223,7 @@ func (s *Server) handleCardGet(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, "الكارت مش موجود")
 		return
 	}
-	views, _ := s.store.Cards(CardFilter{Q: c.Code, Limit: 1})
+	views, _ := s.store.Cards(CardFilter{Exact: c.Code, Limit: 1})
 	sessions := s.store.SessionsFor(c.Code)
 	writeJSON(w, 200, map[string]any{"ok": true, "card": views, "sessions": sessions})
 }
@@ -205,7 +237,11 @@ func (s *Server) handleCardDisable(disabled bool) http.HandlerFunc {
 		}
 		if disabled {
 			for _, sess := range s.store.SessionsFor(code) {
-				_ = s.nds.Deauth(sess.MAC)
+				// لو القطع فشل منسيبش الجلسة مفتوحة ومحسوبة؛ poll هيحاول تاني
+				if err := s.nds.Deauth(sess.MAC); err != nil {
+					writeErr(w, 502, "الكارت اتوقف بس مش قادر أقطع الجهاز دلوقتي: "+err.Error())
+					return
+				}
 				s.store.CloseSession(sess.ID, time.Now().Unix())
 			}
 		}
@@ -236,7 +272,7 @@ func (s *Server) handleActive(w http.ResponseWriter, r *http.Request) {
 		}
 		out = append(out, row{Session: sess, ProfileName: name})
 	}
-	writeJSON(w, 200, map[string]any{"ok": true, "active": out, "nds_error": s.ndsErr})
+	writeJSON(w, 200, map[string]any{"ok": true, "active": out, "nds_error": s.getNdsErr()})
 }
 
 func (s *Server) handleKick(w http.ResponseWriter, r *http.Request) {

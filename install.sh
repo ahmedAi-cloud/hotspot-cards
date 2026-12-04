@@ -31,6 +31,7 @@ case "$(uname -m)" in
 esac
 say "المعالج: $(uname -m) — الملف: $ASSET"
 
+# --- fetch-block: fetch وresolve_script (الاختبار بيشغّلهم) ---
 fetch() { # fetch URL OUTFILE
 	if command -v uclient-fetch >/dev/null 2>&1; then
 		uclient-fetch -q -O "$2" "$1"
@@ -67,13 +68,20 @@ resolve_script() {
 				return 1
 			fi
 		else
-			warn "مفيش بصمة لـ $_name في SHA256SUMS — بنسطّب من غير تحقق"
+			warn "مفيش بصمة لـ $_name في SHA256SUMS — مش هسطّب ملف مش متأكد منه"
+			rm -f "$_tmp" "$_sums"
+			return 1
 		fi
 		rm -f "$_sums"
+	else
+		warn "مش قادر أنزّل SHA256SUMS — مش هسطّب $_name من غير تحقق"
+		rm -f "$_tmp"
+		return 1
 	fi
 	printf '%s' "$_tmp"
 	return 0
 }
+# --- fetch-block end ---
 
 SRC="$1"
 if [ -n "$SRC" ] && [ -f "$SRC" ]; then
@@ -300,10 +308,14 @@ binauth_place() { # binauth_place MASTER ROOT → "VERSION MECH FIXEDPATH"
 	esac
 	# بنحط نسخة على المسار الثابت دايماً: 10.x مش بيقرا غيره، و11.x بيرجع له لو uci فاضي
 	mkdir -p "$_root/usr/lib/opennds" 2>/dev/null || true
+	_copy="ok"
 	if cp -f "$_master" "$_fixed" 2>/dev/null; then
 		chmod 0755 "$_fixed" 2>/dev/null || true
 	fi
-	printf '%s %s %s' "${_ver:-unknown}" "$_mech" "$_fixed"
+	if [ ! -f "$_fixed" ]; then
+		_copy="fail"
+	fi
+	printf '%s %s %s %s' "${_ver:-unknown}" "$_mech" "$_copy" "$_fixed"
 }
 # --- binauth-place end ---
 
@@ -321,7 +333,15 @@ BINAUTH_INFO="$(binauth_place "$DIR/binauth.sh" "")"
 BINAUTH_VER="${BINAUTH_INFO%% *}"
 BINAUTH_REST="${BINAUTH_INFO#* }"
 BINAUTH_MECH="${BINAUTH_REST%% *}"
+BINAUTH_REST="${BINAUTH_REST#* }"
+BINAUTH_COPY="${BINAUTH_REST%% *}"
 BINAUTH_FIXED="${BINAUTH_REST#* }"
+if [ "$BINAUTH_COPY" != "ok" ]; then
+	if [ "$BINAUTH_MECH" = "fixed" ]; then
+		die "مش قادر أحط نسخة من binauth.sh على $BINAUTH_FIXED — النسخة دي من openNDS مش هتلاقي السكربت، يعني مفيش حدود من أول لحظة. اتأكد إن /usr/lib/opennds موجود وقابل للكتابة."
+	fi
+	warn "مش قادر أحط نسخة على $BINAUTH_FIXED — openNDS 11.x هيستخدم $DIR/binauth.sh عن طريق uci، بس لو رجع للمسار الثابت مش هيلاقي حاجة"
+fi
 if [ -n "$BINAUTH_LOG" ]; then
 	uci -q set opennds.@opennds[0].binauth="$BINAUTH_LOG"
 fi

@@ -81,7 +81,7 @@ func TestBinauthPlacedWhereOpenNDS10LoadsIt(t *testing.T) {
 	out := runPlace(t, binauthPlaceFn(t), master, root, fakeBin(t, "opennds-10.3.1-r0 description: openNDS", ""))
 
 	wantFixed := filepath.Join(root, "usr/lib/opennds/custombinauth.sh")
-	if !strings.HasPrefix(out, "10.3.1 fixed ") || !strings.HasSuffix(out, wantFixed) {
+	if !strings.HasPrefix(out, "10.3.1 fixed ok ") || !strings.HasSuffix(out, wantFixed) {
 		t.Fatalf("القرار غلط: %q (متوقع 10.3.1 fixed %s)", out, wantFixed)
 	}
 	got, err := os.ReadFile(wantFixed)
@@ -99,7 +99,7 @@ func TestBinauthPlacedForOpenNDS11UsesUci(t *testing.T) {
 	writeLog(t, root, "custombinauthpath=$(ndscfg get_option_from_config custombinauth 2> /dev/null)\nif [ -e \"$custombinauthpath\" ]; then\n\t. \"$custombinauthpath\"\nfi\n")
 	master := masterFile(t)
 	out := runPlace(t, binauthPlaceFn(t), master, root, fakeBin(t, "opennds-11.2.0-r1 description: openNDS", ""))
-	if !strings.HasPrefix(out, "11.2.0 uci ") {
+	if !strings.HasPrefix(out, "11.2.0 uci ok ") {
 		t.Fatalf("القرار غلط على 11.x: %q", out)
 	}
 }
@@ -110,7 +110,7 @@ func TestBinauthPlaceFallsBackToScriptContent(t *testing.T) {
 	writeLog(t, root, "custombinauthpath=\"/usr/lib/opennds/custombinauth.sh\"\n")
 	master := masterFile(t)
 	out := runPlace(t, binauthPlaceFn(t), master, root, fakeBin(t, "", ""))
-	if !strings.HasPrefix(out, "unknown fixed ") {
+	if !strings.HasPrefix(out, "unknown fixed ok ") {
 		t.Fatalf("القرار غلط من غير أدوات الحزم: %q", out)
 	}
 }
@@ -147,5 +147,69 @@ func TestBinAuthLogSaysSeconds(t *testing.T) {
 	}
 	if strings.Contains(string(b), "جلسة $HC_SESS دقيقة") {
 		t.Fatal("اللوج لسه بيقول دقيقة والقيمة ثواني")
+	}
+}
+
+// لو النسخة على المسار الثابت فشلت، لازم يقول fail مش ok
+func TestBinauthPlaceReportsCopyFailure(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "usr/lib"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// نخلي usr/lib/opennds ملف عادي بدل مجلد، فالمسار الثابت مش هيتكتب
+	if err := os.WriteFile(filepath.Join(root, "usr/lib/opennds"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	master := masterFile(t)
+	out := runPlace(t, binauthPlaceFn(t), master, root, fakeBin(t, "opennds-10.3.1-r0", ""))
+	if !strings.HasPrefix(out, "10.3.1 fixed fail ") {
+		t.Fatalf("الفشل مش مبلّغ عنه: %q", out)
+	}
+}
+
+// الإزالة لازم تشيل النسخة اللي openNDS 10.x بيقراها
+func TestUninstallRemovesCustomBinAuth(t *testing.T) {
+	b, err := os.ReadFile("../uninstall.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "rm -f /usr/lib/opennds/custombinauth.sh") {
+		t.Fatal("uninstall.sh مش بيشيل /usr/lib/opennds/custombinauth.sh")
+	}
+}
+
+// resolve_script: SHA256SUMS موجود بس مفيهوش سطر الملف = مفيش تسطيب
+func TestResolveScriptFailsWithoutChecksumLine(t *testing.T) {
+	sh, err := os.ReadFile("../install.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(sh)
+	start := strings.Index(src, "# --- fetch-block:")
+	end := strings.Index(src, "# --- fetch-block end ---")
+	if start < 0 || end < start {
+		t.Fatal("مش لاقي بلوك fetch في install.sh")
+	}
+	fn := filepath.Join(t.TempDir(), "fn.sh")
+	os.WriteFile(fn, []byte(src[start:end]), 0o644)
+
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "binauth.sh"), []byte("#!/bin/sh\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "SHA256SUMS"), []byte("deadbeef  hotspotd-linux-amd64\n"), 0o644)
+
+	runner := filepath.Join(t.TempDir(), "r.sh")
+	body := "BASE=\"file://" + dir + "\"\n" +
+		"say() { :; }\nwarn() { :; }\n" +
+		". \"$1\"\n" +
+		"fetch() { cp \"${1#file://}\" \"$2\"; }\n" +
+		"resolve_script binauth.sh /nonexistent/binauth.sh >/dev/null && echo OK || echo FAIL\n"
+	os.WriteFile(runner, []byte(body), 0o644)
+
+	out, err := exec.Command("sh", runner, fn).CombinedOutput()
+	if err != nil {
+		t.Fatalf("تشغيل فشل: %v\n%s", err, out)
+	}
+	if strings.TrimSpace(string(out)) != "FAIL" {
+		t.Fatalf("اتسطّب من غير بصمة: %q", out)
 	}
 }

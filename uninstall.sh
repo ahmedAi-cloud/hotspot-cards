@@ -7,6 +7,8 @@ set -e
 rm -f /etc/init.d/hotspotd /usr/bin/hotspotd
 # سكربت BinAuth لازم يتمسح، وإلا openNDS هيفضل يرفض أي دخول بعده
 rm -f /etc/hotspotd/binauth.sh /etc/hotspotd/token
+# النسخة اللي openNDS 10.x بيقراها — لو سيبتها بيفضل يحمّلها بعد الإزالة
+rm -f /usr/lib/opennds/custombinauth.sh
 uci -q delete opennds.@opennds[0].fasport
 uci -q delete opennds.@opennds[0].faspath
 uci -q delete opennds.@opennds[0].fas_secure_enabled

@@ -218,6 +218,8 @@ openNDS عنده مسارين بياخدوا نفس الرقم بوحدتين م
 بس وظبطناه في uci، النسخة دي مش هتلاقيه وهتشتغل بالافتراضي — يعني مفيش سرعة ولا داتا
 من أول لحظة.
 
+**والإزالة:** `uninstall.sh` بيشيل النسختين — `/etc/hotspotd/binauth.sh` و`/usr/lib/opennds/custombinauth.sh` — لأن 10.x بيفضل يحمّل التانية لو سيبتها.
+
 **اللي بيعمله install.sh دلوقتي:** بيحط الأصل في `/etc/hotspotd/binauth.sh`، ونسخة على
 `/usr/lib/opennds/custombinauth.sh` (المسار اللي 10.x بيقراه)، **وكمان** بيظبط
 `custombinauth` في uci لـ 11.x. بيعرف النسخة من `apk info opennds` أو

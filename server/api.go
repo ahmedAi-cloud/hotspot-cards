@@ -119,6 +119,7 @@ func (s *Server) routesAPI(m *http.ServeMux) {
 	m.HandleFunc("GET /api/backup", guard(s.handleBackup))
 	s.routesFiles(m)
 	m.HandleFunc("GET /api/system", guard(s.handleSystem))
+	m.HandleFunc("GET /api/report/sales", guard(s.handleSalesReport))
 	m.HandleFunc("POST /api/cards/disable-expired", guard(s.handleDisableExpired))
 	m.HandleFunc("POST /api/restore", guard(s.handleRestore))
 }

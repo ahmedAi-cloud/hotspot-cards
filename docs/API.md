@@ -25,6 +25,7 @@
 | PUT | `/api/settings` | حفظ `{net_name,phone,note,card_template}` — `card_template` 1/2/3 |
 | GET | `/api/backup` | نسخة كاملة من الكروت والبروفايلات |
 | POST | `/api/restore` | استرجاع نسخة `{profiles:[],cards:[]}` — بيضيف الناقص بس |
+| GET | `/api/report/sales?from=&to=&format=csv` | تقرير المبيعات: كروت اتباعت، الإيراد، الاستهلاك لكل يوم + الإجمالي. `format=csv` بيرجع ملف CSV بترميز UTF-8 مع BOM |
 | GET | `/api/system` | صحة الراوتر: التشغيل، الحمل، الحرارة، الذاكرة، التخزين، وحالة الخدمات |
 | POST | `/api/cards/disable-expired` | تعطيل كل كارت عدّت صلاحيته |
 | GET | `/api/files?path=` | قائمة ملفات/مجلدات على الراوتر |

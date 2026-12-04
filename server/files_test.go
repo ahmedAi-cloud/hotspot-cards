@@ -237,3 +237,55 @@ func TestSystemAndBulk(t *testing.T) {
 		t.Fatal("كارت الاسترجاع مش موجود")
 	}
 }
+
+func TestSalesReport(t *testing.T) {
+	srv := testServer(t)
+	m := apiMux(t, srv)
+	p, err := srv.store.UpsertProfile(Profile{Name: "باقة تقرير", DownKbps: 10240, UpKbps: 4096, DataMB: 1024, ValidityDays: 1, Price: 50})
+	if err != nil {
+		t.Fatalf("profile: %v", err)
+	}
+	codes, _ := srv.store.GenerateCards(p.ID, 3, "rep", "")
+	srv.store.mu.Lock()
+	srv.store.db.Cards[codes[0]].FirstUsed = time.Now().Unix()
+	srv.store.db.Cards[codes[1]].FirstUsed = time.Now().Unix()
+	srv.store.db.Cards[codes[0]].UsedBytes = 500 * 1024 * 1024
+	srv.store.mu.Unlock()
+
+	code, out := call(t, m, "GET", "/api/report/sales", nil, "t")
+	if code != 200 {
+		t.Fatalf("التقرير فشل: %d %v", code, out)
+	}
+	total, _ := out["total"].(map[string]any)
+	if total["activated"].(float64) != 2 || total["revenue"].(float64) != 100 {
+		t.Fatalf("إجمالي التقرير غلط: %v", total)
+	}
+	if total["used_mb"].(float64) != 500 {
+		t.Fatalf("الاستهلاك غلط: %v", total["used_mb"])
+	}
+
+	// CSV فيه BOM وهيدر عربي وصف إجمالي
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest("GET", "/api/report/sales?format=csv", nil)
+	req.Header.Set("X-Token", "t")
+	m.ServeHTTP(rec, req)
+	body := rec.Body.String()
+	if rec.Code != 200 || !strings.HasPrefix(body, "\ufeff") || !strings.Contains(body, "الإجمالي") {
+		t.Fatalf("CSV غلط: %d %q", rec.Code, body[:min(80, len(body))])
+	}
+	if ct := rec.Header().Get("Content-Type"); !strings.Contains(ct, "text/csv") {
+		t.Fatalf("نوع الملف غلط: %s", ct)
+	}
+
+	// تاريخ مقلوب بيترفض
+	if code, _ := call(t, m, "GET", "/api/report/sales?from=2026-12-10&to=2026-12-01", nil, "t"); code != 400 {
+		t.Fatal("تاريخ النهاية قبل البداية لازم يترفض")
+	}
+}
+
+func min(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}

@@ -26,7 +26,8 @@ fail_gateway() {
 	# البوابة الناقصة بترجع تاني لوحدها بعد أي reboot.
 	/etc/init.d/opennds disable >/dev/null 2>&1 || true
 	/etc/init.d/hotspotd disable >/dev/null 2>&1 || true
-	warn "الخدمات اتوقفت (opennds + hotspotd). الشبكة دلوقتي راوتر عادي: مفيش بوابة ومفيش حدود. صلّح السبب اللي فوق وأعد التسطيب، أو شغّل uninstall.sh"
+	warn "الخدمات اتوقفت واتشالت من التشغيل التلقائي (opennds + hotspotd). الشبكة دلوقتي راوتر عادي: مفيش بوابة ومفيش حدود."
+	[ -n "$BK_TAR" ] && warn "ولو عايز ترجّع إعدادات الراوتر زي ما كانت: sh install.sh --restore-config (النسخة: $BK_TAR)"
 	die "$1"
 }
 
@@ -34,6 +35,51 @@ fail_gateway() {
 
 # من غير sha256sum مش هنقدر نتأكد من الملف، فبنقولها من الأول بصراحة
 command -v sha256sum >/dev/null 2>&1 || die "مفيش أداة sha256sum على الراوتر (busybox مش مسطّب؟). سطّبها الأول: apk add coreutils-sha256sum أو opkg install coreutils-sha256sum"
+
+# ---------- 1أ) فحص الراوتر قبل أي تغيير + نسخة من /etc/config
+# مفيش أي تعديل على الراوتر قبل ما نتأكد إن فيه مساحة وأدوات، وقبلها بناخد
+# نسخة من /etc/config. أي فشل بعد كده بيطبع أمر الرجوع بالظبط.
+BK_DIR="/root/hotspot-backups"
+BK_TAR=""
+restore_config() {
+	[ -n "$BK_TAR" ] && [ -f "$BK_TAR" ] || die "مفيش نسخة احتياطية أعملها رجوع"
+	say "برجّع /etc/config من: $BK_TAR"
+	tar xzf "$BK_TAR" -C / || die "فك النسخة فشل"
+	/etc/init.d/network reload >/dev/null 2>&1 || true
+	/etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
+	say "الإعدادات رجعت زي ما كانت."
+}
+
+# install.sh --restore-config: رجوع سريع من غير تسطيب
+case "$1" in
+	--restore-config)
+		[ -f "$BK_DIR/last.txt" ] || die "مفيش نسخة سابقة في $BK_DIR"
+		BK_TAR="$(cat "$BK_DIR/last.txt")"
+		restore_config
+		exit 0
+		;;
+esac
+
+# مساحة على / — البرنامج ~8 ميجا، وأقل من 20 ميجا فاضي = خطر
+_avail_kb="$(df -k / 2>/dev/null | awk 'NR==2{print $4}')"
+case "$_avail_kb" in ''|*[!0-9]*) _avail_kb=0 ;; esac
+[ "$_avail_kb" -ge 20480 ] || die "المساحة الفاضية على الراوتر ${_avail_kb}KB بس، ومحتاجين 20 ميجا على الأقل. امسح ملفات أو وسّع التخزين وجرب تاني"
+say "المساحة الفاضية: $((_avail_kb/1024)) ميجا ✓"
+
+for _cmd in uci nft tar; do
+	command -v "$_cmd" >/dev/null 2>&1 || die "مفيش أداة $_cmd على الراوتر — لازم تكون نسخة OpenWrt كاملة (uci وnft وtar موجودين افتراضيًا)"
+done
+command -v apk >/dev/null 2>&1 || command -v opkg >/dev/null 2>&1 || die "مفيش apk ولا opkg — الراوتر ده مش OpenWrt؟"
+
+mkdir -p "$BK_DIR" || die "مش قادر أعمل $BK_DIR"
+BK_TAR="$BK_DIR/etc-config-$(date +%Y%m%d-%H%M%S).tar.gz"
+if tar czf "$BK_TAR" /etc/config 2>/dev/null; then
+	printf '%s\n' "$BK_TAR" > "$BK_DIR/last.txt"
+	say "نسخة من /etc/config: $BK_TAR (للرجوع: sh install.sh --restore-config)"
+else
+	warn "معرفتش آخد نسخة من /etc/config — أكمل بس من غير شبكة أمان للإعدادات"
+	BK_TAR=""
+fi
 
 # ---------- 1) معرفة نوع المعالج وتحميل الملف المناسب
 case "$(uname -m)" in

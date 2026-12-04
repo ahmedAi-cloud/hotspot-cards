@@ -214,6 +214,20 @@ class Api {
 
   Future<Map<String, dynamic>> system() => _send('GET', '/api/system');
 
+  Future<Map<String, dynamic>> salesReport({String from = '', String to = ''}) =>
+      _send('GET', '/api/report/sales', query: {'from': from, 'to': to});
+
+  /// تقرير المبيعات CSV — بيرجع البايتات زي ما هي عشان تتحفظ ملف
+  Future<List<int>> salesCsv({String from = '', String to = ''}) async {
+    final uri = _uri('/api/report/sales', {'from': from, 'to': to, 'format': 'csv'});
+    final res =
+        await http.get(uri, headers: {'X-Token': token}).timeout(const Duration(seconds: 30));
+    if (res.statusCode >= 400) {
+      throw ApiException('التصدير فشل (${res.statusCode})');
+    }
+    return res.bodyBytes;
+  }
+
   // ---------- الملفات ----------
 
   Future<FileListing> listFiles(String path) async {

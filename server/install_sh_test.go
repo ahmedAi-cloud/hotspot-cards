@@ -229,3 +229,33 @@ func TestInstallShAllowsFASPortToRouter(t *testing.T) {
 		}
 	}
 }
+
+// قبل أي تعديل: فحص مساحة وأدوات + نسخة من /etc/config + أمر رجوع
+func TestInstallShPreflightAndBackup(t *testing.T) {
+	b, err := os.ReadFile("../install.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sh := string(b)
+	for _, want := range []string{
+		"BK_DIR=",
+		"tar czf \"$BK_TAR\" /etc/config",
+		"--restore-config",
+		"restore_config",
+		"df -k /",
+		"محتاجين 20 ميجا",
+		"for _cmd in uci nft tar; do",
+	} {
+		if !strings.Contains(sh, want) {
+			t.Fatalf("install.sh ناقص: %q", want)
+		}
+	}
+	// النسخة لازم تتاخد قبل أي تغيير على الحزم
+	if strings.Index(sh, "tar czf \"$BK_TAR\"") > strings.Index(sh, "dnsmasq-full") {
+		t.Fatal("نسخة /etc/config لازم تكون قبل أي تغيير في الحزم")
+	}
+	// أمر الرجوع لازم يظهر في رسالة الفشل
+	if !strings.Contains(sh, "sh install.sh --restore-config") {
+		t.Fatal("رسالة فشل البوابة لازم تقول أمر الرجوع")
+	}
+}

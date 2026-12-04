@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'api.dart';
 import 'files_screen.dart';
 import 'portal_screen.dart';
+import 'reports_screen.dart';
 import 'terminal_screen.dart';
 import 'models.dart';
 import 'secrets.dart';
@@ -277,6 +278,7 @@ class _ShellState extends State<Shell> {
     'البروفايلات',
     'توليد كروت',
     'تصميم البوابة',
+    'التقارير',
     'الملفات',
     'الطرفية',
     'الإعدادات',
@@ -378,6 +380,7 @@ class _ShellState extends State<Shell> {
                 ProfilesScreen(api: _api, toast: _toast, onChanged: _refreshStats),
                 VouchersScreen(api: _api, toast: _toast, onChanged: _refreshStats),
                 PortalScreen(api: _api, toast: _toast),
+                ReportsScreen(api: _api, toast: _toast),
                 FilesScreen(api: _api, toast: _toast),
                 TerminalScreen(api: _api, toast: _toast),
                 SettingsScreen(
@@ -435,8 +438,12 @@ class _ShellState extends State<Shell> {
                 ),
               ),
               const SizedBox(width: 7),
+              Text(_online ? 'متصل' : 'مش متصل',
+                  style: const TextStyle(
+                      color: Color(0xFFD6E8F7), fontSize: 12, fontWeight: FontWeight.bold)),
+              const SizedBox(width: 6),
               Text(widget.config.base,
-                  style: const TextStyle(color: Color(0xFFD6E8F7), fontSize: 12)),
+                  style: const TextStyle(color: Color(0xFFB9D3E8), fontSize: 11.5)),
             ]),
           ),
           const Spacer(),

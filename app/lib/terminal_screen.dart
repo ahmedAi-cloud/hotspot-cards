@@ -43,9 +43,47 @@ class _TerminalScreenState extends State<TerminalScreen> {
     super.dispose();
   }
 
+  /// أوامر بتغيّر الراوتر (حذف، إعادة تشغيل، حزم، إعدادات، إيقاف خدمات)
+  static final RegExp _risky = RegExp(
+      r'(^|\s|;|&&|\|)(rm|reboot|halt|poweroff|kill|killall|opkg|apk|uci\s+(set|delete|commit|add_list|del_list)|mtd|sysupgrade|firstboot)(\s|$)'
+      r'|/etc/init\.d/\S+\s+(stop|disable|restart)'
+      r'|>\s*/etc/',
+      caseSensitive: false);
+
+  Future<bool> _confirm(String cmd) async {
+    if (!_risky.hasMatch(cmd)) return true;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('الأمر ده بيغيّر الراوتر'),
+        content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('الأمر:', style: TextStyle(fontSize: 12, color: Colors.black54)),
+              const SizedBox(height: 4),
+              Text(cmd, style: const TextStyle(fontFamily: 'Consolas', fontSize: 13)),
+              const SizedBox(height: 10),
+              const Text('لو ده مش قصدك اضغط إلغاء.', style: TextStyle(fontSize: 12.5)),
+            ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('نفّذ'),
+          ),
+        ],
+      ),
+    );
+    return ok == true;
+  }
+
   Future<void> _run(String raw) async {
     final cmd = raw.trim();
     if (cmd.isEmpty || _busy) return;
+    if (!await _confirm(cmd)) return;
+    if (!mounted) return;
     setState(() {
       _busy = true;
       _log.add('\$ $cmd');

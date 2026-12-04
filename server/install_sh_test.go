@@ -105,4 +105,29 @@ func TestInstallShRequiresDNSMasqFull(t *testing.T) {
 			t.Fatalf("install.sh ناقص: %q", want)
 		}
 	}
+	// الفهرس لازم يتحدّث قبل تسطيب dnsmasq-full، وإلا apk/opkg بيقف بـ package not found
+	if !strings.Contains(sh, "apk update") || !strings.Contains(sh, "opkg update") {
+		t.Fatal("install.sh مش بيعمل update للفهرس قبل تسطيب dnsmasq-full")
+	}
+}
+
+// الفحص بعد التسطيب لازم يبص على قواعد البوابة نفسها، مش على اللوج بس:
+// لو ndsNET مفيهاش رفض، العميل اللي مش مسجل بياخد إنترنت كامل.
+func TestInstallShChecksGatewayRules(t *testing.T) {
+	b, err := os.ReadFile("../install.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sh := string(b)
+	for _, want := range []string{
+		"nft list set inet nds_filter walledgarden",
+		"nft list chain inet nds_filter ndsNET",
+		"@walledgarden",
+		"iptables -S ndsNET",
+		"ipset list walledgarden",
+	} {
+		if !strings.Contains(sh, want) {
+			t.Fatalf("install.sh ناقص: %q", want)
+		}
+	}
 }

@@ -159,12 +159,16 @@ if dnsmasq_full_installed && dnsmasq_has_nftset; then
 	say "dnsmasq-full موجود وفيه nftset"
 else
 	say "بنسطّب dnsmasq-full (openNDS محتاجه للـ walledgarden)…"
+	# الفهرس ممكن يكون فاضي أو قديم على راوتر متسطّب من زمان، وapk/opkg بيقف وقتها
+	# برسالة "package not found" مش واضحة
 	if command -v apk >/dev/null 2>&1; then
+		apk update >/dev/null 2>&1 || true
 		apk del dnsmasq >/dev/null 2>&1 || true
-		apk add dnsmasq-full || die "تسطيب dnsmasq-full فشل — جرّب: apk add dnsmasq-full"
+		apk add dnsmasq-full || die "تسطيب dnsmasq-full فشل — جرّب: apk update && apk add dnsmasq-full"
 	elif command -v opkg >/dev/null 2>&1; then
+		opkg update >/dev/null 2>&1 || true
 		opkg remove dnsmasq >/dev/null 2>&1 || true
-		opkg install dnsmasq-full || die "تسطيب dnsmasq-full فشل — جرّب: opkg install dnsmasq-full"
+		opkg install dnsmasq-full || die "تسطيب dnsmasq-full فشل — جرّب: opkg update && opkg install dnsmasq-full"
 	else
 		die "مش لاقي apk ولا opkg"
 	fi
@@ -421,6 +425,34 @@ if logread 2>/dev/null | tail -300 | grep -qE "Unable to configure walledgarden|
 	die "openNDS فشل في إعداد walledgarden (شوف: logread | grep -i walledgarden). من غيرها العملاء بياخدوا إنترنت قبل تسجيل الكارت. اتأكد إن dnsmasq-full مسطّب: apk info -e dnsmasq-full && dnsmasq --version | grep nftset — وبعدين /etc/init.d/opennds restart"
 fi
 say "walledgarden اتظبط — البوابة بتمنع غير المسجلين ✓"
+
+# اللوج بيقول إن مفيش رسالة فشل. الفحص اللي بعد كده بيبص على القواعد نفسها في الكيرنل:
+# set الـ walledgarden موجود، وقاعدة السماح بيه في ndsNET، وآخر ndsNET رفض.
+# من غير آخر قاعدة، العميل اللي مش مسجل بياخد إنترنت كامل وكل الكروت بتبقى بلا معنى.
+if nft list table inet nds_filter >/dev/null 2>&1; then
+	_tries=0
+	while [ "$_tries" -lt 20 ]; do
+		if nft list set inet nds_filter walledgarden >/dev/null 2>&1; then
+			break
+		fi
+		_tries=$((_tries + 1))
+		sleep 1
+	done
+	nft list set inet nds_filter walledgarden >/dev/null 2>&1 || die "openNDS ماعملش set الـ walledgarden في nft. جرّب: /etc/init.d/opennds restart وبعدها nft list table inet nds_filter | head -30 وlogread | grep -i walledgarden"
+	nft list chain inet nds_filter ndsNET 2>/dev/null | grep -q "@walledgarden" || die "مفيش قاعدة سماح للـ walledgarden في ndsNET — العملاء مش هيوصلوا لصفحة الدخول. شوف: logread | grep -i walledgarden"
+	nft list chain inet nds_filter ndsNET 2>/dev/null | grep -q "reject" || die "ndsNET مفيهاش قاعدة رفض في الآخر — يعني عميل مش مسجل بياخد إنترنت كامل. شوف: nft list chain inet nds_filter ndsNET"
+	say "قواعد البوابة في nft: set الـ walledgarden وقاعدة السماح موجودين، وآخر ndsNET رفض ✓"
+elif iptables -S ndsNET >/dev/null 2>&1; then
+	# openNDS 10.x على iptables: نفس الفكرة، والـ walledgarden ساعتها ipset
+	iptables -S ndsNET | grep -qE -- "-j (REJECT|DROP)" || die "سلسلة ndsNET مفيهاش رفض — عميل مش مسجل بياخد إنترنت كامل. شوف: iptables -S ndsNET"
+	if ipset list walledgarden >/dev/null 2>&1; then
+		say "قواعد البوابة في iptables: ndsNET فيها رفض، وset الـ walledgarden موجود ✓"
+	else
+		warn "مفيش ipset اسمه walledgarden — اتأكد بـ: ipset list | head وlogread | grep -i walledgarden"
+	fi
+else
+	die "مش لاقي قواعد openNDS لا في nft ولا في iptables — يعني openNDS مش شغال أو الفايروول ماقامش. شوف: /etc/init.d/opennds status وlogread | tail -50"
+fi
 
 echo
 say "خلصنا ✅"

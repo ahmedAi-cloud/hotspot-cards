@@ -253,3 +253,59 @@ logread | grep hotspotd-binauth            # بعد أول دخول بكارت
    اللي بيقرر.
 2. **`auto_run` مش موجود في 10.3.1** — `conf.c` هناك مفيهوش السطر ده. وجوده في
    `/etc/config/opennds` مش بيضر (خيار زيادة محدش بيقراه)، فسايبينه عشان 11.x.
+
+## 12. dnsmasq-full والـ walledgarden (أهم بند في المنع)
+
+**المشكلة اللي اتشافت على 25.12.6:** openNDS بيحط قائمة الـ walledgarden في dnsmasq
+عن طريق `nftset`. dnsmasq العادي في OpenWrt **مش مبني بدعم nftset**، فالسطر بيفشل:
+
+```
+Warning: dnsmasq nftset complile option not available - Upgrade to dnsmasq-full version. Trying ipset option....
+Warning: dnsmasq ipset complile option not available -- Upgrade to dnsmasq-full version. Unable to configure walledgarden....
+Dnsmasq reload failed!
+```
+
+(`libopennds.sh:1583` و`:1595`، و`src/main.c:987` للسطر الأخير.) النتيجة على الأرض:
+العملاء بيفضلوا Preauthenticated **وبياخدوا إنترنت كامل** — يعني الكروت كلها بلا معنى.
+
+### اللي بيعمله install.sh
+
+1. **القسم 2ب:** لو `dnsmasq-full` مش مسطّب أو `dnsmasq --version` مفيهوش `nftset`،
+   بيعمل `apk update` (أو `opkg update`) وبعدها `apk del dnsmasq` + `apk add dnsmasq-full`
+   (وبديل `opkg` للنسخ القديمة)، ويعيد تشغيل dnsmasq، **ويفحص تاني** إن `nftset` بقى
+   موجود. لو لسه ناقص، التسطيب بيقف — مش بيكمل بتحذير.
+2. **القسم 7:** بعد تشغيل openNDS، بيدور في `logread` على `Unable to configure walledgarden`
+   أو `Dnsmasq reload failed`، وبيقف لو لقاهم.
+3. **القسم 7 (الفحص الحقيقي):** اللوج مش دليل. السكربت بيبص على القواعد نفسها:
+   - **11.x (nft):** `nft list set inet nds_filter walledgarden` لازم يلاقي الـ set
+     (`libopennds.sh:1634` بيعمله `nft add set`)، و`ndsNET` لازم يكون فيها قاعدة
+     `ip daddr @walledgarden ... accept` (`libopennds.sh:1685`)، **وآخر `ndsNET` رفض**
+     (`src/fw_iptables.c:517` — `add rule inet nds_filter ndsNET counter reject`).
+   - **10.x (iptables):** نفس الفكرة — `iptables -S ndsNET` لازم يكون فيه `REJECT`/`DROP`،
+     والـ walledgarden ساعتها `ipset` اسمه `walledgarden`.
+   - لو مفيش لا `inet nds_filter` ولا `ndsNET` في iptables → openNDS مش شغال أو الفايروول
+     ماقامش، والسكربت بيقف.
+   - السكربت بيستنى لحد 20 ثانية إن الـ set يتعمل، لأن openNDS بيعمله بعد ما يقوم.
+
+   **من غير آخر قاعدة رفض في `ndsNET`، العميل اللي مش مسجل بيعدّي.** ده الفحص اللي
+   بيمنع المشكلة اللي شوفناها من إنها تتكرر من غير ما حد ياخد باله.
+
+### أوامر التحقق على الراوتر
+
+```sh
+dnsmasq --version | grep -o nftset            # لازم يطبع nftset
+apk info -e dnsmasq-full && echo ok           # أو: opkg list-installed | grep dnsmasq-full
+nft list set inet nds_filter walledgarden     # الـ set بتاع البوابة
+nft list chain inet nds_filter ndsNET         # لازم: @walledgarden accept، وآخر سطر reject
+logread | grep -iE "walledgarden|Dnsmasq reload"   # مفيش ولا سطر فشل
+```
+
+### حاجات لازم تتعرف
+
+- استبدال dnsmasq بـ dnsmasq-full بيعيد تشغيل dnsmasq، فالأجهزة اللي على الشبكة
+  بتجدد DHCP بعدها — ده طبيعي ومش عطل.
+- `dnsmasq-full` بياخد مكان `dnsmasq` (بينفعّش الاتنين مع بعض)، وإعدادات
+  `/etc/config/dhcp` بتفضل زي ما هي.
+- الفحص بيشتغل على القواعد الحية: قواعد `preauthenticated_users` بتتزاد في أول
+  السلسلة (`index 2`)، والرفض بيفضل آخرها. يعني الفحص بيثبت إن البوابة بتقفل
+  العميل اللي مش مسجل، وإن البوابة نفسها مفتوحة له قبل الدخول.

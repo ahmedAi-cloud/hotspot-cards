@@ -185,12 +185,14 @@ class HotspotSettings {
   final String netName;
   final String phone;
   final String note;
-  final int cardTemplate; // 1 / 2 / 3 — شكل الكارت المطبوع
+  final int cardTemplate;
+  final bool execDisabled; // قفل /api/exec من الإعدادات
   const HotspotSettings({
     this.netName = '',
     this.phone = '',
     this.note = '',
     this.cardTemplate = 3,
+    this.execDisabled = false,
   });
 
   factory HotspotSettings.fromJson(Map<String, dynamic> j) {
@@ -208,6 +210,7 @@ class HotspotSettings {
         'phone': phone,
         'note': note,
         'card_template': cardTemplate,
+        'exec_disabled': execDisabled,
       };
 }
 

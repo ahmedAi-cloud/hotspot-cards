@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -271,6 +272,27 @@ func (s *Server) handleFileDelete(w http.ResponseWriter, r *http.Request) {
 
 // ---------- الطرفية ----------
 
+// limitWriter: بيكتب لحد حد معين وبعد كده بيرمي الباقي (من غير ما يوقف الأمر).
+type limitWriter struct {
+	buf       bytes.Buffer
+	max       int
+	truncated bool
+}
+
+func (w *limitWriter) Write(p []byte) (int, error) {
+	if w.buf.Len() >= w.max {
+		w.truncated = true
+		return len(p), nil
+	}
+	room := w.max - w.buf.Len()
+	if len(p) > room {
+		_, _ = w.buf.Write(p[:room])
+		w.truncated = true
+		return len(p), nil
+	}
+	return w.buf.Write(p)
+}
+
 const maxExecOut = 256 << 10
 
 func (s *Server) handleExec(w http.ResponseWriter, r *http.Request) {
@@ -280,6 +302,10 @@ func (s *Server) handleExec(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := decodeJSON(w, r, &req); err != nil {
 		writeErr(w, 400, "بيانات غلط")
+		return
+	}
+	if s.store.Settings().ExecDisabled {
+		writeErr(w, 403, "الطرفية مقفولة من الإعدادات")
 		return
 	}
 	cmd := strings.TrimSpace(req.Cmd)
@@ -301,12 +327,13 @@ func (s *Server) handleExec(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), time.Duration(secs)*time.Second)
 	defer cancel()
 	c := exec.CommandContext(ctx, "/bin/sh", "-c", cmd)
-	out, err := c.CombinedOutput()
-	truncated := false
-	if len(out) > maxExecOut {
-		out = out[:maxExecOut]
-		truncated = true
-	}
+	// كاتب محدود: أمر زي logread -f أو yes بيملأ ذاكرة راوتر 128 ميجا لو جمعناه كله.
+	buf := &limitWriter{max: maxExecOut}
+	c.Stdout = buf
+	c.Stderr = buf
+	err := c.Run()
+	out := buf.buf.Bytes()
+	truncated := buf.truncated
 	code := 0
 	if err != nil {
 		var ee *exec.ExitError

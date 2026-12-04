@@ -16,9 +16,10 @@ type Server struct {
 	token   string
 	version string
 
-	mu       sync.Mutex
-	ndsErr   string
-	attempts map[string][]int64
+	mu        sync.Mutex
+	ndsErr    string
+	attempts  map[string][]int64
+	authFails map[string][]int64
 
 	neigh func(string) (string, error)
 
@@ -78,6 +79,45 @@ func (s *Server) authOK(r *http.Request) bool {
 	return subtle.ConstantTimeCompare([]byte(got), []byte(s.token)) == 1
 }
 
+// حد لمحاولات كلمة السر الغلط: من غير كده أي حد على الشبكة يقدر يخمّن
+// التوكن على بورت 8080 براحته.
+const (
+	authMaxFails = 10
+	authWindowS  = 300
+)
+
+func (s *Server) authBlocked(ip string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.authFails == nil {
+		return false
+	}
+	now := time.Now().Unix()
+	out := s.authFails[ip][:0]
+	for _, t := range s.authFails[ip] {
+		if now-t < authWindowS {
+			out = append(out, t)
+		}
+	}
+	s.authFails[ip] = out
+	return len(out) >= authMaxFails
+}
+
+func (s *Server) noteAuthFail(ip string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.authFails == nil {
+		s.authFails = map[string][]int64{}
+	}
+	s.authFails[ip] = append(s.authFails[ip], time.Now().Unix())
+}
+
+func (s *Server) clearAuthFail(ip string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.authFails, ip)
+}
+
 func (s *Server) routesAPI(m *http.ServeMux) {
 	m.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"ok": true, "version": s.version})
@@ -85,10 +125,17 @@ func (s *Server) routesAPI(m *http.ServeMux) {
 
 	guard := func(h http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
+			ip := remoteHost(r.RemoteAddr)
+			if s.authBlocked(ip) {
+				writeErr(w, 429, "محاولات كلمة سر كتير غلط — استنى 5 دقايق")
+				return
+			}
 			if !s.authOK(r) {
+				s.noteAuthFail(ip)
 				writeErr(w, 401, "كلمة السر غلط")
 				return
 			}
+			s.clearAuthFail(ip)
 			h(w, r)
 		}
 	}

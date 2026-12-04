@@ -289,3 +289,34 @@ func min(a, b int) int {
 	}
 	return b
 }
+
+func TestAuthRateLimitAndExecLock(t *testing.T) {
+	srv := testServer(t)
+	m := apiMux(t, srv)
+	// 10 محاولات غلط = 429 بعدها
+	for i := 0; i < authMaxFails; i++ {
+		if code, _ := call(t, m, "GET", "/api/stats", nil, "wrong"); code != 401 {
+			t.Fatalf("محاولة غلط %d: متوقع 401 طلع %d", i, code)
+		}
+	}
+	if code, _ := call(t, m, "GET", "/api/stats", nil, "wrong"); code != 429 {
+		t.Fatalf("بعد %d محاولات متوقع 429، طلع %d", authMaxFails, code)
+	}
+	// حتى التوكن الصح بيتقفل مؤقتًا من نفس الـIP (عقاب للمحاولات)
+	if code, _ := call(t, m, "GET", "/api/stats", nil, "t"); code != 429 {
+		t.Fatalf("الحظر لازم يطبّق على نفس الـIP، طلع %d", code)
+	}
+
+	// قفل الطرفية من الإعدادات
+	srv2 := testServer(t)
+	m2 := apiMux(t, srv2)
+	st := srv2.store.Settings()
+	st.ExecDisabled = true
+	if err := srv2.store.SetSettings(st); err != nil {
+		t.Fatal(err)
+	}
+	body, _ := json.Marshal(map[string]any{"cmd": "echo hi"})
+	if code, _ := call(t, m2, "POST", "/api/exec", body, "t"); code != 403 {
+		t.Fatalf("الطرفية المقفولة لازم ترفض، طلع %d", code)
+	}
+}

@@ -239,8 +239,8 @@ else
 			apk add --allow-untrusted /tmp/dnsfix/dnsmasq-full*.apk >/dev/null 2>&1 || _pkg_try=2
 		fi
 		if [ "$_pkg_try" = "2" ]; then
-			apk add dnsmasq >/dev/null 2>&1 || apk add --allow-untrusted /tmp/dnsfix/dnsmasq-*.apk >/dev/null 2>&1 || true
-			command -v dnsmasq >/dev/null 2>&1 || die "الراوتر بقى من غير dnsmasq: تسطيب dnsmasq-full فشل والرجوع لـ dnsmasq كمان فشل. الشبكة (DNS/DHCP) واقفة. صلّحها من console الراوتر: apk update && apk add dnsmasq (أو opkg install dnsmasq) وبعدين أعد تشغيل install.sh"
+			apk add dnsmasq >/dev/null 2>&1 || apk add --allow-untrusted /tmp/dnsfix/dnsmasq-[0-9]*.apk >/dev/null 2>&1 || true
+			[ -x /usr/sbin/dnsmasq ] || [ -x /usr/bin/dnsmasq ] || die "الراوتر بقى من غير dnsmasq: تسطيب dnsmasq-full فشل والرجوع لـ dnsmasq كمان فشل. الشبكة (DNS/DHCP) واقفة. صلّحها من console الراوتر: apk update && apk add dnsmasq (أو opkg install dnsmasq) وبعدين أعد تشغيل install.sh"
 			warn "تسطيب dnsmasq-full فشل — رجّعت dnsmasq العادي عشان الشبكة تفضل شغالة. جرّب: apk update && apk add dnsmasq-full"
 		fi
 	elif command -v opkg >/dev/null 2>&1; then
@@ -255,7 +255,7 @@ else
 		fi
 		if [ "$_pkg_try" = "2" ]; then
 			opkg install dnsmasq >/dev/null 2>&1 || opkg install /tmp/dnsfix/dnsmasq_*.ipk >/dev/null 2>&1 || true
-			command -v dnsmasq >/dev/null 2>&1 || die "الراوتر بقى من غير dnsmasq: تسطيب dnsmasq-full فشل والرجوع لـ dnsmasq كمان فشل. الشبكة (DNS/DHCP) واقفة. صلّحها من console الراوتر: opkg update && opkg install dnsmasq وبعدين أعد تشغيل install.sh"
+			[ -x /usr/sbin/dnsmasq ] || [ -x /usr/bin/dnsmasq ] || die "الراوتر بقى من غير dnsmasq: تسطيب dnsmasq-full فشل والرجوع لـ dnsmasq كمان فشل. الشبكة (DNS/DHCP) واقفة. صلّحها من console الراوتر: opkg update && opkg install dnsmasq وبعدين أعد تشغيل install.sh"
 			warn "تسطيب dnsmasq-full فشل — رجّعت dnsmasq العادي عشان الشبكة تفضل شغالة. جرّب: opkg update && opkg install dnsmasq-full"
 		fi
 	else

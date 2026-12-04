@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"html"
+	"log"
 	"math"
 	"net/http"
 	"strconv"
@@ -29,11 +30,10 @@ body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;
  box-shadow:0 14px 34px rgba(0,0,0,.45)}
 h2{font-size:15px;margin:0 0 12px;color:#fff;font-weight:700}
 label{display:block;font-size:12.5px;color:#9fb0c0;margin:0 0 8px}
-.codes{display:flex;gap:8px;direction:ltr}
-.codes input{flex:1;min-width:0;padding:14px 6px;font-size:20px;letter-spacing:3px;text-align:center;
+.codeinput{width:100%;padding:16px 12px;font-size:24px;letter-spacing:6px;text-align:center;
  background:#0b0e11;color:#fff;border:2px solid #2c343d;border-radius:12px;
  font-family:ui-monospace,Menlo,Consolas,monospace}
-.codes input:focus{outline:none;border-color:#e53935;box-shadow:0 0 0 3px rgba(229,57,53,.18)}
+.codeinput:focus{outline:none;border-color:#e53935;box-shadow:0 0 0 3px rgba(229,57,53,.18)}
 button{width:100%;margin-top:14px;padding:14px;font-size:15.5px;font-weight:700;color:#fff;
  background:linear-gradient(180deg,#e53935,#c62828);border:0;border-radius:12px}
 button:active{background:#9e1b1b}
@@ -185,16 +185,11 @@ func (s *Server) portalLogin(st Settings, info fasInfo, tid, errMsg string) stri
 	b.WriteString(portalTop(st.NetName, "اتصل بالإنترنت بكارت الشحن"))
 	b.WriteString(`<div class="panel">`)
 	b.WriteString(vars["error"])
-	b.WriteString(`<form method="post" action="/login" autocomplete="off" onsubmit="return joinCode(this)">`)
+	b.WriteString(`<form method="post" action="/login" autocomplete="off">`)
 	fmt.Fprintf(&b, `<input type="hidden" name="fas" value="%s"><input type="hidden" name="t" value="%s">`,
 		vars["raw"], vars["tid"])
-	b.WriteString(`<input type="hidden" name="code" id="codeField">
-<label>كود الكارت</label>
-<div class="codes">
-<input type="text" inputmode="numeric" maxlength="8" dir="ltr" autocomplete="off" spellcheck="false" autofocus class="c1" oninput="hop(this,'c2')">
-<input type="text" inputmode="numeric" maxlength="8" dir="ltr" autocomplete="off" spellcheck="false" class="c2" oninput="hop(this,'c3')">
-<input type="text" inputmode="numeric" maxlength="8" dir="ltr" autocomplete="off" spellcheck="false" class="c3" oninput="hop(this,'')">
-</div>
+	b.WriteString(`<label>كود الكارت</label>
+<input type="text" name="code" class="codeinput" dir="ltr" inputmode="numeric" autocapitalize="characters" autocomplete="off" spellcheck="false" autofocus placeholder="0000 0000" maxlength="20">
 <button type="submit">اتصل</button>
 <button type="button" class="ghost" onclick="location.href='/prices'">الأسعار</button>
 </form>`)
@@ -207,15 +202,8 @@ func (s *Server) portalLogin(st Settings, info fasInfo, tid, errMsg string) stri
 	b.WriteString(`</div>`)
 	fmt.Fprintf(&b, `<div class="meta"><span>%s</span><span>%s</span></div>`, vars["ip"], vars["mac"])
 	b.WriteString(portalFoot())
-	b.WriteString(codeJS)
 	return b.String()
 }
-
-const codeJS = `<script>
-function parts(f){var o=[];['c1','c2','c3'].forEach(function(c){var v=(f.querySelector('.'+c).value||'').replace(/\D/g,'');if(v)o.push(v)});return o}
-function joinCode(f){var v=parts(f).join('');document.getElementById('codeField').value=v;return v.length>0}
-function hop(el,next){el.value=el.value.replace(/\D/g,'');if(next&&el.value.length>=3){var n=document.querySelector('.'+next);if(n)n.focus()}}
-</script>`
 
 // loginTemplateOK: أي تصميم مخصص لازم يحتوي على حقل الكود وفورم الدخول، وإلا الدخول بيقف.
 func loginTemplateOK(tpl string) bool {
@@ -325,21 +313,20 @@ func (s *Server) statusPage(w http.ResponseWriter, st Settings, info fasInfo, se
 	_, _ = w.Write([]byte(s.portalStatus(st, info, sess, c, &p, msg, extra)))
 }
 
-// handleFASStatus: /status — أي جهاز متصل يشوف استهلاكه المتبقي.
+// handleFASStatus: /status — استهلاك الجهاز نفسه بس.
+// ممنوع أي ?code= من جهاز تاني: ده كان بيخلي الصفحة أداة تخمين أكواد (code oracle)
+// لأن الكود الصح بيرجّع صفحة كارت والغلط بيرجّع فورم.
 func (s *Server) handleFASStatus(w http.ResponseWriter, r *http.Request) {
 	st := s.store.Settings()
 	info := parseFAS(r.URL.Query().Get("fas"))
-	code := strings.ToUpper(strings.TrimSpace(r.URL.Query().Get("code")))
 	if info.ClientMAC != "" {
-		if sess, ok := s.store.ActiveSessionByMAC(info.ClientMAC); ok {
-			s.statusPage(w, st, info, sess, sess.Code, "", "")
+		if err := s.checkNeighbor(info); err != nil {
+			log.Printf("صفحة حالة مرفوضة (%s / %s): %v", info.ClientIP, info.ClientMAC, err)
+			s.renderBlocked(w, st)
 			return
 		}
-	}
-	if code != "" {
-		if c, ok := s.store.Card(code); ok {
-			// كود صح ومش متصل: نعرض الباقة والمتبقي من غير ما نكشف أي حاجة تانية
-			s.statusPage(w, st, info, nil, c.Code, "", "")
+		if sess, ok := s.store.ActiveSessionByMAC(info.ClientMAC); ok {
+			s.statusPage(w, st, info, sess, sess.Code, "", "")
 			return
 		}
 	}

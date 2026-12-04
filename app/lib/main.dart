@@ -1461,6 +1461,7 @@ class _VouchersScreenState extends State<VouchersScreen> {
       phone: _saved.phone,
       note: _saved.note,
       cardTemplate: t,
+      execDisabled: _saved.execDisabled,
     );
     try {
       await widget.api.saveSettings(next);
@@ -1874,6 +1875,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   final TextEditingController _phone = TextEditingController();
   final TextEditingController _note = TextEditingController();
   int _template = 3;
+  bool _execDisabled = false;
   late bool _remember = widget.remember;
   bool _busy = false;
 
@@ -1892,6 +1894,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         _phone.text = s.phone;
         _note.text = s.note;
         _template = s.cardTemplate;
+        _execDisabled = s.execDisabled;
       });
     } catch (e) {
       widget.toast(e.toString(), error: true);
@@ -1919,6 +1922,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         phone: _phone.text.trim(),
         note: _note.text.trim(),
         cardTemplate: _template,
+        execDisabled: _execDisabled,
       ));
       widget.toast('اتحفظ');
     } catch (e) {
@@ -2026,6 +2030,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     OutlinedButton(onPressed: _backup, child: const Text('نسخة احتياطية')),
                     const SizedBox(width: 8),
                     OutlinedButton(onPressed: _restore, child: const Text('استرجاع نسخة')),
+                  ]),
+                  const SizedBox(height: 6),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    value: _execDisabled,
+                    title: const Text('اقفل الطرفية (تنفيذ أوامر على الراوتر)',
+                        style: TextStyle(fontSize: 13)),
+                    subtitle: const Text(
+                        'لما تكون مقفولة، /api/exec بيرفض كل الأوامر. سيبها مفتوحة لو انت بس اللي بتستخدم التطبيق.',
+                        style: TextStyle(fontSize: 11.5)),
+                    onChanged: (v) => setState(() => _execDisabled = v),
+                  ),
+                  Row(children: [
                   ]),
                 ]),
               ),

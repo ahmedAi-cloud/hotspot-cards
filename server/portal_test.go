@@ -37,11 +37,14 @@ func TestPortalPages(t *testing.T) {
 	info := fasInfo{ClientIP: "192.168.1.50", ClientMAC: "AA:BB:CC:DD:EE:01"}
 
 	login := srv.portalLogin(st, info, "tid123", "")
-	for _, want := range []string{`action="/login"`, `name="code"`, `name="fas"`, `name="t" value="tid123"`,
-		`class="c1"`, `class="c2"`, `class="c3"`, "الأسعار", `href='/prices'`} {
+	for _, want := range []string{`action="/login"`, `name="code"`, `class="codeinput"`, `name="fas"`,
+		`name="t" value="tid123"`, "الأسعار", `href='/prices'`} {
 		if !strings.Contains(login, want) {
 			t.Fatalf("صفحة الدخول ناقصة %q", want)
 		}
+	}
+	if strings.Contains(login, "joinCode") || strings.Contains(login, "codeField") {
+		t.Fatal("صفحة الدخول لسه محتاجة JavaScript — لازم تشتغل من غير JS")
 	}
 	if strings.Contains(login, "background:#fff") {
 		t.Fatalf("صفحة الدخول لسه بالتصميم الفاتح القديم")
@@ -102,6 +105,17 @@ func TestPortalStatusRoute(t *testing.T) {
 	if !strings.Contains(w, "حالة الاشتراك") || !strings.Contains(w, code) {
 		t.Fatalf("صفحة الحالة مش بتعرض الكارت: %s", w)
 	}
+	// ممنوع ?code= من جهاز تاني: بيرجع صفحة الدخول من غير أي بيانات كارت
+	other := fasInfo{ClientIP: "192.168.1.99", ClientMAC: "AA:BB:CC:DD:EE:99"}
+	q2 := "/status?fas=" + url.QueryEscape(fasBlob(other.ClientMAC, other.ClientIP, "h", "http://x/")) + "&code=" + code
+	leak := doGET(t, mux, q2)
+	if strings.Contains(leak, code) || strings.Contains(leak, "المتبقي من الباقة") {
+		t.Fatalf("صفحة الحالة بتكشف كارت جهاز تاني: %s", leak[:300])
+	}
+	if !strings.Contains(leak, `name="code"`) {
+		t.Fatalf("الجهاز الغريب لازم يشوف صفحة الدخول")
+	}
+
 	w2 := doGET(t, mux, "/prices")
 	if !strings.Contains(w2, "الباقات") {
 		t.Fatalf("صفحة الأسعار مش شغالة")

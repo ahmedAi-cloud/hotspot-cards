@@ -231,6 +231,20 @@ class _PortalScreenState extends State<PortalScreen> {
           ),
         ]),
         const SizedBox(height: 10),
+        Container(
+          width: double.infinity,
+          margin: const EdgeInsets.only(bottom: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          decoration: BoxDecoration(
+            color: const Color(0xFFFFF4E5),
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: const Color(0xFFFFD79A)),
+          ),
+          child: const Text(
+            'خد بالك: التصميم ده بيظهر لكل عميل على الشبكة. متحطش فيه سكربت من مصدر مش موثوق — أي كود جافاسكربت هيتنفذ على أجهزة عملائك.',
+            style: TextStyle(fontSize: 12, color: Color(0xFF8A5A00)),
+          ),
+        ),
         Expanded(
           child: TextField(
             controller: _editor,

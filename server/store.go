@@ -79,6 +79,8 @@ type Settings struct {
 	PortalLogin  string `json:"portal_login"`
 	PortalStatus string `json:"portal_status"`
 	PortalPrices string `json:"portal_prices"`
+	// قفل الطرفية من التطبيق (المستخدم اللي مش عايز /api/exec متاح)
+	ExecDisabled bool `json:"exec_disabled"`
 }
 
 type Store struct {

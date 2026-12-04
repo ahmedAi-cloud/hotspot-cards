@@ -116,7 +116,8 @@ func TestInstallShRequiresDNSMasqFull(t *testing.T) {
 		"apk del dnsmasq",
 		"apk add dnsmasq-full >/dev/null 2>&1 || _pkg_try=1",
 		"opkg download dnsmasq-full -d /tmp/dnsfix",
-		"command -v dnsmasq >/dev/null 2>&1 || die", // مفيش dnsmasq = وقوف برسالة واضحة
+		"[ -x /usr/sbin/dnsmasq ] || [ -x /usr/bin/dnsmasq ] || die", // فحص الملف مش command -v (الـhash cache بيكدب)
+		"dnsmasq-[0-9]*.apk",                                         // الجلوب ما يلمسش dnsmasq-full-*.apk
 	} {
 		if !strings.Contains(sh, want) {
 			t.Fatalf("install.sh ناقص: %q", want)

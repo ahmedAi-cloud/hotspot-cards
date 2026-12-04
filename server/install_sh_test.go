@@ -113,8 +113,8 @@ func TestInstallShRequiresDNSMasqFull(t *testing.T) {
 	// الراوتر بيقعد من غير DHCP/DNS والشبكة كلها بتقع
 	for _, want := range []string{
 		"apk add dnsmasq-full >/dev/null 2>&1 || _pkg_try=1", // المحاولة الأولى من غير إزالة
-		"apk del dnsmasq",                                     // خطة تانية لو الاستبدال المباشر فشل
-		"apk add dnsmasq >/dev/null 2>&1 || true",             // رجوع dnsmasq العادي لو فشل كل حاجة
+		"apk del dnsmasq",                         // خطة تانية لو الاستبدال المباشر فشل
+		"apk add dnsmasq >/dev/null 2>&1 || true", // رجوع dnsmasq العادي لو فشل كل حاجة
 	} {
 		if !strings.Contains(sh, want) {
 			t.Fatalf("install.sh ناقص: %q", want)

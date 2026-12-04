@@ -1,15 +1,18 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"html"
 	"log"
 	"net"
 	"net/http"
 	"net/url"
+	"os/exec"
 	"strconv"
 	"strings"
 	"time"
@@ -123,6 +126,50 @@ func (s *Server) burnTicket(tid string) {
 	s.ticketsMu.Unlock()
 }
 
+// lookupNeighborMAC: بيقرأ MAC الجهاز اللي واخد الـ IP ده من جدول الجيران في الراوتر.
+// ده اللي بيمنع حد إنه يحط IP بتاعه و MAC جهاز تاني في البلوب.
+func lookupNeighborMAC(ip string) (string, error) {
+	if ip == "" {
+		return "", fmt.Errorf("مفيش IP")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "ip", "-4", "neigh", "show", ip).CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("ip neigh: %v (%s)", err, strings.TrimSpace(string(out)))
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		f := strings.Fields(line)
+		for i := 0; i+1 < len(f); i++ {
+			if f[i] == "lladdr" {
+				return strings.ToUpper(f[i+1]), nil
+			}
+		}
+	}
+	return "", nil
+}
+
+// checkNeighbor: بيرجع nil لو الـ MAC اللي في البلوب هو فعلاً MAC صاحب الـ IP.
+func (s *Server) checkNeighbor(info fasInfo) error {
+	if s.neigh == nil {
+		return nil
+	}
+	if info.ClientIP == "" || info.ClientMAC == "" {
+		return fmt.Errorf("البلوب ناقص IP أو MAC")
+	}
+	mac, err := s.neigh(info.ClientIP)
+	if err != nil {
+		return err
+	}
+	if mac == "" {
+		return fmt.Errorf("الجهاز مش موجود في جدول الجيران")
+	}
+	if !strings.EqualFold(mac, info.ClientMAC) {
+		return fmt.Errorf("الـ MAC في البلوب مش مطابق لصاحب الـ IP")
+	}
+	return nil
+}
+
 func remoteHost(addr string) string {
 	if h, _, err := net.SplitHostPort(addr); err == nil {
 		return h
@@ -168,12 +215,25 @@ func (s *Server) handleFASGet(w http.ResponseWriter, r *http.Request) {
 			html.EscapeString(st.NetName))
 		return
 	}
+	// لازم الجهاز اللي بيطلب الصفحة يكون هو صاحب الـ IP في جدول الجيران
+	if err := s.checkNeighbor(info); err != nil {
+		log.Printf("صفحة دخول مرفوضة (%s / %s): %v", info.ClientIP, info.ClientMAC, err)
+		s.renderBlocked(w, st)
+		return
+	}
 	if sess, ok := s.store.ActiveSessionByMAC(info.ClientMAC); ok {
-		s.renderDone(w, st, info, sess.Code, "انت متصل بالفعل بالكارت "+sess.Code, "")
+		s.renderDone(w, st, info, sess.Code, "انت متصل بالفعل بالكارت "+sess.Code, "", "")
 		return
 	}
 	tid := s.issueTicket(info)
 	s.renderForm(w, st, info, tid, "")
+}
+
+func (s *Server) renderBlocked(w http.ResponseWriter, st Settings) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(http.StatusForbidden)
+	fmt.Fprintf(w, fasHead+"<h1>%s</h1><div class=\"err\">الصفحة دي لازم تتفتح من الجهاز نفسه بعد ما تتوصل بالواي فاي. اقفل الصفحة وافتحها تاني.</div>"+pageEnd(),
+		html.EscapeString(st.NetName))
 }
 
 func (s *Server) renderForm(w http.ResponseWriter, st Settings, info fasInfo, tid, errMsg string) {
@@ -188,7 +248,7 @@ func (s *Server) renderForm(w http.ResponseWriter, st Settings, info fasInfo, ti
 <input type="hidden" name="fas" value="%s">
 <input type="hidden" name="t" value="%s">
 <label>كود الكارت</label>
-<input type="text" name="code" dir="ltr" inputmode="text" autocapitalize="characters" autocomplete="off" spellcheck="false" autofocus placeholder="XXXX-XXXX" maxlength="20">
+<input type="text" name="code" dir="ltr" inputmode="text" autocapitalize="characters" autocomplete="off" spellcheck="false" autofocus placeholder="00000000" maxlength="20">
 <button type="submit">اتصل</button></form>`, html.EscapeString(info.Raw), html.EscapeString(tid))
 	if st.Note != "" {
 		fmt.Fprintf(&b, "<div class=\"note\">%s</div>", html.EscapeString(st.Note))
@@ -226,7 +286,21 @@ func (s *Server) rhid(hid string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func (s *Server) renderDone(w http.ResponseWriter, st Settings, info fasInfo, code, msg, rhid string) {
+// ndsAuthURL: عنوان openNDS اللي بيأكد الجلسة بنفسه (fas_secure_enabled=1)
+func ndsAuthURL(info fasInfo, rhid, redir, custom string) string {
+	if rhid == "" || info.GatewayIP == "" || info.AuthDir == "" {
+		return ""
+	}
+	dir := info.AuthDir
+	if !strings.HasPrefix(dir, "/") {
+		dir = "/" + dir
+	}
+	dir = strings.TrimSuffix(dir, "/")
+	return "http://" + info.GatewayIP + dir + "/?tok=" + url.QueryEscape(rhid) +
+		"&redir=" + url.QueryEscape(redir) + "&custom=" + url.QueryEscape(custom)
+}
+
+func (s *Server) renderDone(w http.ResponseWriter, st Settings, info fasInfo, code, msg, rhid, custom string) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	redir := safeRedir(info.OriginURL)
 	var b strings.Builder
@@ -246,8 +320,16 @@ func (s *Server) renderDone(w http.ResponseWriter, st Settings, info fasInfo, co
 			b.WriteString("</div>")
 		}
 	}
-	fmt.Fprintf(&b, `<div class="note">لو الإنترنت لسه مش شغال، اقفل الصفحة وافتحها تاني.</div>
+	authURL := ndsAuthURL(info, rhid, redir, custom)
+	if authURL != "" {
+		// openNDS هو اللي بيوثّق الجلسة بعد ما نرجّعله الـ rhid
+		fmt.Fprintf(&b, `<meta http-equiv="refresh" content="1;url=%s">
+<div class="note">بنكمّل الاتصال…</div>
+<a href="%s"><button>كمّل التصفح</button></a>`, html.EscapeString(authURL), html.EscapeString(authURL))
+	} else {
+		fmt.Fprintf(&b, `<div class="note">لو الإنترنت لسه مش شغال، اقفل الصفحة وافتحها تاني.</div>
 <a href="%s"><button>كمّل التصفح</button></a>`, html.EscapeString(redir))
+	}
 	if rhid != "" {
 		fmt.Fprintf(&b, `<div class="note" data-rhid="%s">خلاص، اتصلت.</div>`, html.EscapeString(rhid))
 	}
@@ -314,6 +396,13 @@ func (s *Server) handleFASLogin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "طلب غير صالح", 403)
 		return
 	}
+	// P0-1: الـ MAC لازم يكون MAC صاحب الـ IP فعلاً في جدول جيران الراوتر
+	if err := s.checkNeighbor(info); err != nil {
+		log.Printf("دخول مرفوض (%s / %s): %v", info.ClientIP, info.ClientMAC, err)
+		s.noteFailure(info.ClientIP)
+		s.renderBlocked(w, st)
+		return
+	}
 	// P0-1: ولازم يكون معاه تذكرة أصدرناها إحنا في GET
 	t, ok := s.useTicket(tid, info)
 	if !ok {
@@ -333,7 +422,10 @@ func (s *Server) handleFASLogin(w http.ResponseWriter, r *http.Request) {
 	now := time.Now().Unix()
 	sess, err := s.store.LoginCard(code, info.ClientMAC, info.ClientIP, now)
 	if err != nil {
-		s.noteFailure(info.ClientIP)
+		// بس الكود الغلط بيتحسب. كارت خلص أو متوقف أو على جهاز تاني مش محاولة تخمين.
+		if errors.Is(err, ErrBadCode) {
+			s.noteFailure(info.ClientIP)
+		}
 		s.renderForm(w, st, info, tid, err.Error())
 		return
 	}
@@ -348,6 +440,18 @@ func (s *Server) handleFASLogin(w http.ResponseWriter, r *http.Request) {
 	// الحدود بقت من الجلسة نفسها: السرعة والداتا مقسومة على أجهزة الكارت،
 	// وفيه quota للرفع والتحميل ومش بنبعت صفر لكارت لسه فيه داتا.
 	custom := customField(sess, sess.Code)
+	rhid := s.rhid(info.HID)
+	redir := safeRedir(info.OriginURL)
+	// الطريقة الأساسية: نرجّع الـ rhid لـ openNDS وهو اللي يوثّق الجهاز بنفسه،
+	// والحدود بتروح له في custom و BinAuth بيطبّقها.
+	if authURL := ndsAuthURL(info, rhid, redir, custom); authURL != "" {
+		c, _ := s.store.Card(sess.Code)
+		p, _ := s.store.Profile(c.ProfileID)
+		log.Printf("اتصل %s بالكارت %s (باقة %s) عبر openNDS", info.ClientMAC, sess.Code, p.Name)
+		s.renderDone(w, st, info, sess.Code, "الكارت "+sess.Code+" شغال", rhid, custom)
+		return
+	}
+	// احتياطي: إصدارات openNDS اللي مش بتقبل الـ redirect
 	if err := s.nds.Auth(info.ClientMAC, sessionMin, sess.RateUp, sess.RateDown, sess.QuotaUpKB, sess.QuotaDnKB, custom); err != nil {
 		log.Printf("auth %s: %v", info.ClientMAC, err)
 		s.store.CloseSession(sess.ID, now)
@@ -356,8 +460,8 @@ func (s *Server) handleFASLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	c, _ := s.store.Card(sess.Code)
 	p, _ := s.store.Profile(c.ProfileID)
-	log.Printf("اتصل %s بالكارت %s (باقة %s)", info.ClientMAC, sess.Code, p.Name)
-	s.renderDone(w, st, info, sess.Code, "الكارت "+sess.Code+" شغال", s.rhid(info.HID))
+	log.Printf("اتصل %s بالكارت %s (باقة %s) عبر ndsctl", info.ClientMAC, sess.Code, p.Name)
+	s.renderDone(w, st, info, sess.Code, "الكارت "+sess.Code+" شغال", "", custom)
 }
 
 func humanBytes(b int64) string {

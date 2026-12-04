@@ -20,6 +20,8 @@ type Server struct {
 	ndsErr   string
 	attempts map[string][]int64
 
+	neigh func(string) (string, error)
+
 	ticketsMu sync.Mutex
 	tickets   map[string]*fasTicket
 	faskey    string
@@ -224,8 +226,12 @@ func (s *Server) handleCardGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	views, _ := s.store.Cards(CardFilter{Exact: c.Code, Limit: 1})
+	var view any
+	if len(views) > 0 {
+		view = views[0]
+	}
 	sessions := s.store.SessionsFor(c.Code)
-	writeJSON(w, 200, map[string]any{"ok": true, "card": views, "sessions": sessions})
+	writeJSON(w, 200, map[string]any{"ok": true, "card": view, "sessions": sessions})
 }
 
 func (s *Server) handleCardDisable(disabled bool) http.HandlerFunc {

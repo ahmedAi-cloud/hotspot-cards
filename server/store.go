@@ -76,11 +76,11 @@ type Settings struct {
 
 type Store struct {
 	recoveredFromBackup bool
-	mu      sync.Mutex
-	path    string
-	db      DB
-	dirty   bool
-	lastErr string
+	mu                  sync.Mutex
+	path                string
+	db                  DB
+	dirty               bool
+	lastErr             string
 }
 
 func NewStore(path string) (*Store, error) {
@@ -409,15 +409,21 @@ func randToken(n int) string {
 	return string(b)
 }
 
-func newCardCode(lenChars int) string {
-	if lenChars <= 0 {
-		lenChars = 8
+// CardCodeLen: طول كود الكارت بالأرقام. 8 أرقام عشوائية، من غير حروف ولا شرطة.
+const CardCodeLen = 8
+
+func newCardCode(_ int) string {
+	b := make([]byte, CardCodeLen)
+	if _, err := rand.Read(b); err != nil {
+		// احتياطي: لو العشوائية فشلت لأي سبب
+		for i := range b {
+			b[i] = byte(time.Now().UnixNano() >> (i * 3) % 10)
+		}
 	}
-	raw := randToken(lenChars)
-	if lenChars == 8 {
-		return raw[:4] + "-" + raw[4:]
+	for i := range b {
+		b[i] = '0' + b[i]%10
 	}
-	return raw
+	return string(b)
 }
 
 func (s *Store) GenerateCards(profileID string, count int, batch, note string, lenChars int) ([]string, error) {
@@ -426,12 +432,7 @@ func (s *Store) GenerateCards(profileID string, count int, batch, note string, l
 	if count <= 0 || count > 5000 {
 		return nil, errors.New("العدد لازم يكون بين 1 و 5000")
 	}
-	if lenChars == 0 {
-		lenChars = 8
-	}
-	if lenChars < 4 || lenChars > 12 {
-		return nil, errors.New("طول الكود لازم يكون بين 4 و 12")
-	}
+	// الكود بقى 8 أرقام ثابتة — بنتجاهل أي طول قديم جاي من التطبيق
 	ok := false
 	for _, p := range s.db.Profiles {
 		if p.ID == profileID {
@@ -445,7 +446,7 @@ func (s *Store) GenerateCards(profileID string, count int, batch, note string, l
 	var codes []string
 	for i := 0; i < count; i++ {
 		var code string
-		for tries := 0; tries < 50; tries++ {
+		for tries := 0; tries < 200; tries++ {
 			code = newCardCode(lenChars)
 			if _, exists := s.db.Cards[normalizeCode(code)]; !exists {
 				break
@@ -564,12 +565,15 @@ func (s *Store) ActiveSessionByMAC(mac string) (*Session, bool) {
 }
 
 // LoginCard validates a card for a client and opens a session record.
+// ErrBadCode: كود غلط أو مش موجود. ده الغلط الوحيد اللي بيتحسب في حد المحاولات.
+var ErrBadCode = errors.New("الكود غلط")
+
 func (s *Store) LoginCard(code, mac, ip string, now int64) (Session, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c, ok := s.db.Cards[normalizeCode(code)]
 	if !ok {
-		return Session{}, errors.New("الكود غلط")
+		return Session{}, ErrBadCode
 	}
 	p := Profile{}
 	found := false
@@ -589,6 +593,8 @@ func (s *Store) LoginCard(code, mac, ip string, now int64) (Session, error) {
 	case "expired":
 		return Session{}, errors.New("الكارت انتهت صلاحيته")
 	case "used":
+		return Session{}, errors.New("الكارت خلص")
+	case "empty":
 		return Session{}, errors.New("الكارت خلص")
 	}
 	// shared users

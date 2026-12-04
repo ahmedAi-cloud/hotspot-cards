@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"flag"
+	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -15,26 +17,59 @@ import (
 
 var version = "1.0.0"
 
+// listenWithFallback: لو العنوان المتظبط مش موجود (مثلاً الـ LAN IP اتغيّر)،
+// بنسمع على 127.0.0.1 بدل ما الخدمة تقع و procd يفضل يعيد تشغيلها.
+func listenWithFallback(addr string) (net.Listener, string, error) {
+	ln, err := net.Listen("tcp", addr)
+	if err == nil {
+		return ln, addr, nil
+	}
+	firstErr := err
+	_, port, perr := net.SplitHostPort(addr)
+	if perr != nil {
+		port = "8080"
+	}
+	fallback := "127.0.0.1:" + port
+	ln2, err2 := net.Listen("tcp", fallback)
+	if err2 != nil {
+		return nil, "", fmt.Errorf("%v — والبديل %s فشل كمان: %v", firstErr, fallback, err2)
+	}
+	log.Printf("تحذير: مش قادر أسمع على %s (%v) — بسمع على %s", addr, firstErr, fallback)
+	return ln2, fallback, nil
+}
+
 func main() {
 	var (
-		apiAddr  = flag.String("api", "127.0.0.1:8080", "عنوان واجهة البرنامج (LAN بس)")
-		fasAddr  = flag.String("fas", ":2080", "عنوان صفحة الدخول (openNDS FAS)")
-		dbPath   = flag.String("db", "/etc/hotspotd/cards.db.json", "ملف قاعدة الكروت")
-		token    = flag.String("token", "", "كلمة سر البرنامج")
-		ndsctl   = flag.String("ndsctl", "/usr/sbin/ndsctl", "مسار ndsctl")
-		pollSecs = flag.Int("poll", 20, "كل كام ثانية يقرأ المتصلين")
-		ndsConf  = flag.String("opennds-conf", "/etc/config/opennds", "ملف إعدادات openNDS (منه بنقرأ faskey)")
+		apiAddr   = flag.String("api", "127.0.0.1:8080", "عنوان واجهة البرنامج (LAN بس)")
+		fasAddr   = flag.String("fas", ":2080", "عنوان صفحة الدخول (openNDS FAS)")
+		dbPath    = flag.String("db", "/etc/hotspotd/cards.db.json", "ملف قاعدة الكروت")
+		token     = flag.String("token", "", "كلمة سر البرنامج")
+		ndsctl    = flag.String("ndsctl", "/usr/sbin/ndsctl", "مسار ndsctl")
+		pollSecs  = flag.Int("poll", 20, "كل كام ثانية يقرأ المتصلين")
+		ndsConf   = flag.String("opennds-conf", "/etc/config/opennds", "ملف إعدادات openNDS (منه بنقرأ faskey)")
+		tokenFile = flag.String("token-file", "", "ملف فيه كلمة سر البرنامج (0600) — أفضل من -token")
+		neighMode = flag.String("neigh", "on", "التحقق من جدول الجيران: on/off")
 	)
 	flag.Parse()
 
 	log.SetFlags(log.LstdFlags)
 	log.Printf("hotspotd %s", version)
 
+	if *tokenFile != "" {
+		b, ferr := os.ReadFile(*tokenFile)
+		if ferr != nil {
+			log.Fatalf("مش قادر أقرأ ملف كلمة السر %s: %v", *tokenFile, ferr)
+		}
+		*token = strings.TrimSpace(string(b))
+		if st, serr := os.Stat(*tokenFile); serr == nil && st.Mode().Perm()&0o077 != 0 {
+			log.Printf("تحذير: ملف كلمة السر %s مفتوح لأكتر من المالك (%v)", *tokenFile, st.Mode().Perm())
+		}
+	}
 	if *token == "" {
 		*token = os.Getenv("HOTSPOTD_TOKEN")
 	}
 	if *token == "" {
-		log.Fatal("لازم تحدد كلمة سر البرنامج بـ -token")
+		log.Fatal("لازم تحدد كلمة سر البرنامج بـ -token-file (أو -token)")
 	}
 
 	store, err := NewStore(*dbPath)
@@ -57,6 +92,9 @@ func main() {
 	nds := &NDS{Path: *ndsctl}
 
 	srv := &Server{store: store, nds: nds, token: *token, version: version}
+	if *neighMode != "off" {
+		srv.neigh = lookupNeighborMAC
+	}
 	srv.faskey, srv.fasSecure = readOpenNDSConfig(*ndsConf)
 	if srv.faskey == "" {
 		log.Printf("تحذير: مش لاقي faskey في %s — صفحة الدخول هتشتغل بس من غير hash openNDS", *ndsConf)
@@ -74,14 +112,22 @@ func main() {
 	fasSrv := &http.Server{Addr: *fasAddr, Handler: logRequests(fasMux), ReadHeaderTimeout: 10 * time.Second}
 
 	go func() {
-		log.Printf("واجهة البرنامج على %s", *apiAddr)
-		if err := apiSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		ln, addr, lerr := listenWithFallback(*apiAddr)
+		if lerr != nil {
+			log.Fatalf("واجهة البرنامج مش قادرة تفتح: %v", lerr)
+		}
+		log.Printf("واجهة البرنامج على %s", addr)
+		if err := apiSrv.Serve(ln); err != nil && err != http.ErrServerClosed {
 			log.Fatalf("واجهة البرنامج وقفت: %v", err)
 		}
 	}()
 	go func() {
-		log.Printf("صفحة الدخول على %s", *fasAddr)
-		if err := fasSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		ln, addr, lerr := listenWithFallback(*fasAddr)
+		if lerr != nil {
+			log.Fatalf("صفحة الدخول مش قادرة تفتح: %v", lerr)
+		}
+		log.Printf("صفحة الدخول على %s", addr)
+		if err := fasSrv.Serve(ln); err != nil && err != http.ErrServerClosed {
 			log.Fatalf("صفحة الدخول وقفت: %v", err)
 		}
 	}()

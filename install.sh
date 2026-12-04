@@ -19,6 +19,9 @@ die() { printf '\033[1;31m[x]\033[0m %s\n' "$1"; exit 1; }
 
 [ "$(id -u)" = "0" ] || die "لازم تشغله وأنت root"
 
+# من غير sha256sum مش هنقدر نتأكد من الملف، فبنقولها من الأول بصراحة
+command -v sha256sum >/dev/null 2>&1 || die "مفيش أداة sha256sum على الراوتر (busybox مش مسطّب؟). سطّبها الأول: apk add coreutils-sha256sum أو opkg install coreutils-sha256sum"
+
 # ---------- 1) معرفة نوع المعالج وتحميل الملف المناسب
 case "$(uname -m)" in
 	x86_64|amd64)  ASSET="hotspotd-linux-amd64" ;;
@@ -54,11 +57,7 @@ else
 	fetch "$BASE/SHA256SUMS" "$SUMS" || die "مش قادر أنزّل SHA256SUMS — مش هسطّب ملف مش متأكد منه"
 	WANT="$(grep " $ASSET\$" "$SUMS" | awk '{print $1}')"
 	[ -n "$WANT" ] || die "مفيش بصمة لـ $ASSET في SHA256SUMS"
-	if command -v sha256sum >/dev/null 2>&1; then
-		GOT="$(sha256sum "$TMP" | awk '{print $1}')"
-	else
-		GOT="$(sha256sum "$TMP" 2>/dev/null | awk '{print $1}')"
-	fi
+	GOT="$(sha256sum "$TMP" | awk '{print $1}')"
 	[ "$GOT" = "$WANT" ] || die "البصمة مش مطابقة! المتوقع $WANT والموجود $GOT — مش هسطّب الملف ده"
 	say "البصمة سليمة ✓"
 	install -m 0755 "$TMP" "$PROG"
@@ -122,10 +121,11 @@ FAS_ADDR=":2080"
 DB_PATH="$DIR/cards.db.json"
 NDSCTL="$NDSCTL_BIN"
 POLL_SECS="20"
-TOKEN="$TOKEN"
 FASKEY="$FASKEY"
 EOF
 chmod 600 "$CONF"
+printf '%s' "$TOKEN" > "$DIR/token"
+chmod 600 "$DIR/token"
 
 install -m 0755 "$(dirname "$0")/openwrt/hotspotd.init" "$INIT" 2>/dev/null || {
 	warn "ملف التشغيل مش جنب السكربت — بنكتبه من الأول"
@@ -143,7 +143,7 @@ start_service() {
 	procd_open_instance
 	procd_set_param command "$PROG" -api "${API_ADDR:-:8080}" -fas "${FAS_ADDR:-:2080}" \
 		-db "${DB_PATH:-/etc/hotspotd/cards.db.json}" -ndsctl "${NDSCTL:-/usr/sbin/ndsctl}" \
-		-poll "${POLL_SECS:-20}" -token "$TOKEN"
+		-poll "${POLL_SECS:-20}" -token-file "${TOKEN_FILE:-/etc/hotspotd/token}"
 	procd_set_param respawn 3600 5 0
 	procd_set_param stdout 1
 	procd_set_param stderr 1
@@ -196,6 +196,16 @@ if [ -n "${ADMIN_MAC:-}" ]; then
 	say "البورت 8080 مفتوح لجهاز الإدارة بس: $ADMIN_MAC"
 else
 	warn "لو عايز تقفل البورت على جهاز واحد: ADMIN_MAC=AA:BB:CC:DD:EE:FF sh install.sh"
+fi
+
+# BinAuth: بيتأكد إن الجلسة جاية من صفحتنا ويسجل الحدود
+if [ -f "$(dirname "$0")/openwrt/binauth.sh" ]; then
+	install -m 0755 "$(dirname "$0")/openwrt/binauth.sh" "$DIR/binauth.sh"
+	uci -q set opennds.@opennds[0].custombinauth="$DIR/binauth.sh"
+	uci -q commit opennds
+	say "BinAuth اتسطّب في $DIR/binauth.sh"
+else
+	warn "ملف binauth.sh مش جنب السكربت — BinAuth مش هيتسطّب"
 fi
 
 # التسريع لازم يبقى مقفول وإلا السرعة والحدود مش هتتحكم

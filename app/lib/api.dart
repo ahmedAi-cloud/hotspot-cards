@@ -138,6 +138,13 @@ class Api {
     return list.map((e) => CardItem.fromJson((e as Map).cast<String, dynamic>())).toList();
   }
 
+  /// كل كروت دفعة معينة — لإعادة الطبع من غير ما الأكواد تفضل في الذاكرة
+  Future<List<CardItem>> cardsByBatch(String batch) async {
+    final d = await _send('GET', '/api/cards/batch/${Uri.encodeComponent(batch)}');
+    final list = (d['cards'] as List?) ?? [];
+    return list.map((e) => CardItem.fromJson((e as Map).cast<String, dynamic>())).toList();
+  }
+
   Future<int> cardsTotal({String q = '', String status = 'all', String profile = 'all'}) async {
     final d = await _send('GET', '/api/cards', query: {
       'q': q,

@@ -36,8 +36,9 @@ def api(path, method="GET", body=None, token=TOKEN):
     except urllib.error.HTTPError as e:
         return e.code, json.loads(e.read().decode())
 
-def fas_get(mac, ip="127.0.0.1", origin="http://example.com/"):
-    raw = "clientip=%s, clientmac=%s, gatewayname=test, hid=abc123, gatewayaddress=192.168.1.1, authdir=/opennds_auth/, originurl=%s, clientif=br-lan" % (ip, mac, origin)
+def fas_get(mac, ip="127.0.0.1", origin="http://example.com/", gw=True):
+    gwp = ", gatewayaddress=192.168.1.1, authdir=/opennds_auth/" if gw else ""
+    raw = "clientip=%s, clientmac=%s, gatewayname=test, hid=abc123%s, originurl=%s, clientif=br-lan" % (ip, mac, gwp, origin)
     b = base64.b64encode(raw.encode()).decode()
     with urllib.request.urlopen(FAS + "/fas?fas=" + urllib.parse.quote(b), timeout=10) as r:
         page = r.read().decode()
@@ -58,9 +59,9 @@ def fas_post(b, code, ticket="", ip="127.0.0.1"):
 def fas_login(b, code, ticket=""):
     return fas_post(b, code, ticket)[1]
 
-def login(mac, code, ip="127.0.0.1", origin="http://example.com/"):
+def login(mac, code, ip="127.0.0.1", origin="http://example.com/", gw=True):
     """GET التذكرة ثم POST بالكود — زي المتصفح بالظبط."""
-    b, _page, t = fas_get(mac, ip, origin)
+    b, _page, t = fas_get(mac, ip, origin, gw)
     return fas_post(b, code, t, ip)[1]
 
 def stub(*args):
@@ -69,6 +70,12 @@ def stub(*args):
 def calls():
     return open(CALLS).read() if os.path.exists(CALLS) else ""
 
+NDSCONF = "/tmp/stub/opennds.conf"
+
+def write_ndsconf():
+    with open(NDSCONF, "w") as f:
+        f.write("config opennds 'opennds'\n\toption faskey 'testfaskey123'\n\toption fas_secure_enabled '1'\n")
+
 def reset():
     for p in (STATE, CALLS, DB):
         if os.path.exists(p):
@@ -76,9 +83,10 @@ def reset():
 
 def main():
     reset()
+    write_ndsconf()
     env = dict(os.environ, PATH="/usr/local/go/bin:" + os.environ.get("PATH", ""))
     proc = subprocess.Popen([BIN, "-api", ":18080", "-fas", ":12080",
-                             "-db", DB, "-token", TOKEN, "-ndsctl", STUB, "-poll", "3"],
+                             "-db", DB, "-token", TOKEN, "-ndsctl", STUB, "-poll", "3", "-neigh", "off", "-opennds-conf", NDSCONF],
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
     try:
         time.sleep(1.2)
@@ -101,7 +109,8 @@ def main():
         st, r = api("/api/cards/batch", "POST", {"profile_id": p1["id"], "count": 40, "batch": "اختبار", "note": "تست"})
         codes = r.get("codes", [])
         check("batch 40 cards", st == 200 and len(codes) == 40, len(codes))
-        check("code format 4-4", all(len(c) == 9 and c[4] == "-" for c in codes), codes[:3])
+        check("code format 8 digits", all(len(c) == 8 and c.isdigit() for c in codes), codes[:3])
+        check("no letters in new codes", all(c.isdigit() for c in codes), codes[:3])
         check("codes unique", len(set(codes)) == 40)
         code = codes[0]
         # 5 list + filter
@@ -128,15 +137,14 @@ def main():
         # 8 correct code
         page = login("A4:2B:8C:11:03:9F", code)
         check("login success page", "تم الاتصال" in page, page[:200])
+        # المسار الأساسي: redirect لـ openNDS بالـ rhid والحدود في custom
+        check("redirect to openNDS authdir", "192.168.1.1/opennds_auth/?tok=" in page, page[:200])
+        check("redirect carries rhid tok", "tok=" in page and len(page) > 0)
+        check("redirect carries custom limits", "custom=hc1%7C" in page, page[:200])
         auth_line = [l for l in calls().splitlines() if l.startswith("AUTH")]
-        check("ndsctl auth called once", len(auth_line) == 1, auth_line)
-        parts = auth_line[0].split()
-        check("auth mac", parts[1] == "A4:2B:8C:11:03:9F", parts)
-        check("auth sessiontimeout=1440 min", parts[2] == "1440", parts)
-        check("auth up=4096 down=10240 kbps", parts[3] == "4096" and parts[4] == "10240", parts)
-        check("auth download quota=1048576 kB", parts[6] == "1048576", parts)
-        check("auth upload quota not zero", parts[5] == "1048576", parts)
-        check("auth custom carries limits", parts[7].startswith("hc1|"), parts)
+        check("no ndsctl auth on the openNDS path", len(auth_line) == 0, auth_line)
+        # openNDS هو اللي وثّق الجهاز: بنحاكيه في الستَب
+        stub("addclient", "A4:2B:8C:11:03:9F")
         # 9 card now active + first_used set
         st, r = api("/api/cards?q=" + code)
         c = r["cards"][0]
@@ -165,6 +173,7 @@ def main():
         code2 = codes[1]
         page = login("AA:BB:CC:DD:EE:01", code2)
         check("second card login", "تم الاتصال" in page)
+        stub("addclient", "AA:BB:CC:DD:EE:01")
         st, r = api("/api/active")
         macs = [a["mac"] for a in r["active"]]
         check("two macs active", "AA:BB:CC:DD:EE:01" in macs, macs)
@@ -176,6 +185,7 @@ def main():
         code3 = codes[3]
         page = login("AA:BB:CC:DD:EE:06", code3)
         check("shared-users: first device ok", "تم الاتصال" in page, page[:120])
+        stub("addclient", "AA:BB:CC:DD:EE:06")
         page = login("AA:BB:CC:DD:EE:07", code3)
         check("shared-users: second device blocked", "جهاز تاني" in page, page[:150])
         # 15 disable card
@@ -193,6 +203,17 @@ def main():
         # 17 time-limited profile: session timeout = remaining uptime
         page = login("AA:BB:CC:DD:EE:04", "8YAN-PSY9")
         check("imported card logs in", "تم الاتصال" in page)
+        stub("addclient", "AA:BB:CC:DD:EE:04")
+        # احتياطي: بلوب من غير gatewayaddress -> ndsctl auth
+        code_fb = codes[5]
+        page = login("AA:BB:CC:DD:EE:09", code_fb, gw=False)
+        check("fallback login works", "تم الاتصال" in page, page[:150])
+        fb = [l for l in calls().splitlines() if l.startswith("AUTH") and "AA:BB:CC:DD:EE:09" in l]
+        check("ndsctl auth on the fallback path", len(fb) == 1, fb)
+        parts = fb[0].split()
+        check("fallback auth up=4096 down=10240", parts[3] == "4096" and parts[4] == "10240", parts)
+        check("fallback auth quota not zero", parts[5] == "1048576" and parts[6] == "1048576", parts)
+        check("fallback auth custom carries limits", parts[7].startswith("hc1|"), parts)
         auth2 = [l for l in calls().splitlines() if l.startswith("AUTH") and "8YAN-PSY9" not in l]
         # 18 settings
         st, r = api("/api/settings", "PUT", {"net_name": "شبكة النور", "phone": "01000000000", "note": "اكتب الكود"})
@@ -205,7 +226,7 @@ def main():
         # 20 persistence across restart
         proc.terminate(); proc.wait(timeout=10)
         proc = subprocess.Popen([BIN, "-api", "127.0.0.1:18080", "-fas", "127.0.0.1:12080",
-                                 "-db", DB, "-token", TOKEN, "-ndsctl", STUB, "-poll", "3"],
+                                 "-db", DB, "-token", TOKEN, "-ndsctl", STUB, "-poll", "3", "-neigh", "off", "-opennds-conf", NDSCONF],
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
         time.sleep(1.2)
         st, r = api("/api/cards?q=" + code)

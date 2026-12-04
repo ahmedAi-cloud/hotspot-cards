@@ -50,6 +50,7 @@ func (s *Server) pollLoop(every time.Duration) {
 				s.store.CloseSession(sess.ID, now)
 			}
 		}
+		s.reapDisabled(now)
 		if time.Since(lastSave) > 30*time.Second {
 			if err := s.store.Save(); err != nil {
 				log.Printf("حفظ الاستهلاك: %v", err)
@@ -67,4 +68,21 @@ func upperMAC(m string) string {
 		}
 	}
 	return string(b)
+}
+
+// reapDisabled: أي جلسة كارت اتوقف بنحاول نقطعها مع كل دورة،
+// فلو القطع فشل وقت التعطيل مش بيفضل معلّق للأبد.
+func (s *Server) reapDisabled(now int64) {
+	for _, sess := range s.store.ActiveSessions() {
+		c, ok := s.store.Card(sess.Code)
+		if !ok || !c.Disabled {
+			continue
+		}
+		if err := s.nds.Deauth(sess.MAC); err != nil {
+			log.Printf("قطع %s (كارت متوقف): %v", sess.MAC, err)
+			continue
+		}
+		log.Printf("قطع %s — الكارت %s متوقف", sess.MAC, sess.Code)
+		s.store.CloseSession(sess.ID, now)
+	}
 }

@@ -19,7 +19,10 @@ const kBg = Color(0xFFEEF1F5);
 class AppConfig {
   String base;
   String token;
-  AppConfig({this.base = 'http://192.168.1.1:8080', this.token = ''});
+
+  /// لو مقفول، التوكن مش بيتكتب على الديسك خالص (بيفضل في الذاكرة للجلسة)
+  bool remember;
+  AppConfig({this.base = 'http://192.168.1.1:8080', this.token = '', this.remember = true});
 
   static File _file() {
     final dir = File(Platform.resolvedExecutable).parent.path;
@@ -34,6 +37,7 @@ class AppConfig {
         return AppConfig(
           base: (j['base'] ?? 'http://192.168.1.1:8080').toString(),
           token: (j['token'] ?? '').toString(),
+          remember: j['remember'] != false,
         );
       }
     } catch (_) {}
@@ -42,7 +46,23 @@ class AppConfig {
 
   Future<void> save() async {
     try {
-      await _file().writeAsString(jsonEncode({'base': base, 'token': token}));
+      final f = _file();
+      // لو "افتحني" مقفول مش بنكتب التوكن على الديسك
+      final savedToken = remember ? token : '';
+      await f.writeAsString(jsonEncode({
+        'base': base,
+        'token': savedToken,
+        'remember': remember,
+      }));
+      await _restrict(f.path);
+    } catch (_) {}
+  }
+
+  /// الملف فيه توكن، فبنقفل صلاحياته على المالك بس (مش على ويندوز)
+  static Future<void> _restrict(String path) async {
+    if (Platform.isWindows) return;
+    try {
+      await Process.run('chmod', ['600', path]);
     } catch (_) {}
   }
 }
@@ -125,7 +145,7 @@ class _SetupScreenState extends State<SetupScreen> {
     try {
       final api = Api(base: _base.text, token: _token.text);
       final p = await api.ping();
-      final c = AppConfig(base: _base.text, token: _token.text);
+      final c = AppConfig(base: _base.text, token: _token.text, remember: true);
       await c.save();
       if (!mounted) return;
       widget.onSaved(c);
@@ -271,8 +291,10 @@ class _ShellState extends State<Shell> {
                 SettingsScreen(
                   api: _api,
                   toast: _toast,
-                  onChangeConfig: (base, token) {
-                    widget.onChangeConfig(AppConfig(base: base, token: token));
+                  remember: widget.config.remember,
+                  onChangeConfig: (base, token, {bool remember = true}) {
+                    widget.onChangeConfig(
+                        AppConfig(base: base, token: token, remember: remember));
                     setState(() => _api = Api(base: base, token: token));
                     _refreshStats();
                   },
@@ -1265,6 +1287,7 @@ class _VouchersScreenState extends State<VouchersScreen> {
   bool _busy = false;
   bool _print = true;
   List<String> _lastCodes = [];
+  String _lastBatch = '';
   String? _lastFile;
   int _template = 3;
   HotspotSettings _saved = const HotspotSettings();
@@ -1352,6 +1375,7 @@ class _VouchersScreenState extends State<VouchersScreen> {
       if (!mounted) return;
       setState(() {
         _lastCodes = codes;
+        _lastBatch = _batch.text.trim();
         _lastFile = null;
       });
       widget.onChanged();
@@ -1391,6 +1415,72 @@ class _VouchersScreenState extends State<VouchersScreen> {
       widget.toast('الملف اتحفظ: $path');
     } catch (e) {
       widget.toast('مشكلة في PDF: $e', error: true);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// إعادة طبع دفعة قديمة: بنجيب أكوادها من السيرفر بالاسم
+  Future<void> _reprint() async {
+    final ctrl = TextEditingController(text: _lastBatch);
+    final name = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('إعادة طبع دفعة'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: _dec('اسم الدفعة', hint: 'زي ما كتبته وقت التوليد'),
+          onSubmitted: (v) => Navigator.pop(ctx, v),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, ctrl.text), child: const Text('هات الدفعة')),
+        ],
+      ),
+    );
+    if (name == null || name.trim().isEmpty) return;
+    setState(() => _busy = true);
+    try {
+      final cards = await widget.api.cardsByBatch(name.trim());
+      if (!mounted) return;
+      if (cards.isEmpty) {
+        widget.toast('مفيش كروت بالاسم ده', error: true);
+        return;
+      }
+      // الحجم والسعر من بروفايل أول كارت في الدفعة
+      final profileId = cards.first.profileId;
+      Profile? prof;
+      for (final e in _profiles) {
+        if (e.profile.id == profileId) prof = e.profile;
+      }
+      final size = prof == null
+          ? ''
+          : (prof.dataMb <= 0
+              ? 'بدون حد'
+              : '${(prof.dataMb / 1024) == (prof.dataMb / 1024).roundToDouble() ? (prof.dataMb / 1024).toStringAsFixed(0) : (prof.dataMb / 1024).toStringAsFixed(1)} جيجا');
+      final price = (prof == null || prof.price <= 0)
+          ? ''
+          : '${prof.price == prof.price.roundToDouble() ? prof.price.toStringAsFixed(0) : prof.price.toStringAsFixed(1)} جنيه';
+      setState(() {
+        _lastCodes = cards.map((c) => c.code).toList();
+        _lastBatch = name.trim();
+        _lastFile = null;
+      });
+      final bytes = await buildCardsPdf(
+        codes: _lastCodes,
+        sizeLabel: size,
+        priceLabel: price,
+        template: _template,
+      );
+      final stamp = DateTime.now().millisecondsSinceEpoch;
+      final path = '${_saveDir()}${Platform.pathSeparator}cards-$stamp.pdf';
+      await File(path).writeAsBytes(bytes, flush: true);
+      if (!mounted) return;
+      setState(() => _lastFile = path);
+      widget.toast('اتطبع ${cards.length} كارت من دفعة "$name"');
+    } catch (e) {
+      widget.toast(e.toString(), error: true);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -1475,15 +1565,14 @@ class _VouchersScreenState extends State<VouchersScreen> {
                     const SizedBox(height: 12),
                     Row(children: [
                       Expanded(
-                        child: DropdownButtonFormField<int>(
-                          value: _codeLen,
-                          decoration: _dec('طول الكود'),
-                          items: const [
-                            DropdownMenuItem(value: 6, child: Text('6 حروف')),
-                            DropdownMenuItem(value: 8, child: Text('8 حروف (4-4)')),
-                            DropdownMenuItem(value: 10, child: Text('10 حروف')),
-                          ],
-                          onChanged: (v) => setState(() => _codeLen = v ?? 8),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF2F6FA),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: const Text('الكود: 8 أرقام عشوائية',
+                              style: TextStyle(fontSize: 13, color: kDark)),
                         ),
                       ),
                       const SizedBox(width: 10),
@@ -1544,6 +1633,12 @@ class _VouchersScreenState extends State<VouchersScreen> {
                         onPressed: _lastFile == null ? null : _openFile,
                         icon: const Icon(Icons.open_in_new, size: 18),
                         label: const Text('فتح الملف'),
+                      ),
+                      const SizedBox(width: 8),
+                      OutlinedButton.icon(
+                        onPressed: _busy ? null : _reprint,
+                        icon: const Icon(Icons.replay, size: 18),
+                        label: const Text('إعادة طبع دفعة'),
                       ),
                     ]),
                   ],
@@ -1620,12 +1715,14 @@ class _VouchersScreenState extends State<VouchersScreen> {
 class SettingsScreen extends StatefulWidget {
   final Api api;
   final void Function(String, {bool error}) toast;
-  final void Function(String base, String token) onChangeConfig;
+  final void Function(String base, String token, {bool remember}) onChangeConfig;
+  final bool remember;
   const SettingsScreen({
     super.key,
     required this.api,
     required this.toast,
     required this.onChangeConfig,
+    this.remember = true,
   });
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -1638,6 +1735,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   final TextEditingController _phone = TextEditingController();
   final TextEditingController _note = TextEditingController();
   int _template = 3;
+  late bool _remember = widget.remember;
   bool _busy = false;
 
   @override
@@ -1667,7 +1765,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       final api = Api(base: _base.text, token: _token.text);
       final p = await api.ping();
       widget.toast('تمام، اتصلنا (نسخة ${p.version})');
-      widget.onChangeConfig(_base.text, _token.text);
+      widget.onChangeConfig(_base.text, _token.text, remember: _remember);
     } catch (e) {
       widget.toast(e.toString(), error: true);
     } finally {
@@ -1728,7 +1826,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       controller: _token,
                       decoration: _dec('كلمة سر البرنامج'),
                       obscureText: true),
-                  const SizedBox(height: 14),
+                  const SizedBox(height: 6),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    value: _remember,
+                    title: const Text('افتحني من غير ما أكتب كلمة السر كل مرة',
+                        style: TextStyle(fontSize: 13)),
+                    subtitle: const Text(
+                        'لو قفلتها، كلمة السر مش هتتحفظ على الجهاز وهتطلبها كل مرة',
+                        style: TextStyle(fontSize: 11.5)),
+                    onChanged: (v) => setState(() => _remember = v),
+                  ),
+                  const SizedBox(height: 10),
                   Row(children: [
                     FilledButton(onPressed: _busy ? null : _test, child: const Text('اختبار الاتصال')),
                     const SizedBox(width: 8),

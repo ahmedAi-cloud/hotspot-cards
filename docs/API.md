@@ -11,17 +11,18 @@
 | POST | `/api/profiles` | إضافة/تعديل بروفايل |
 | PUT | `/api/profiles/{id}` | تعديل بروفايل |
 | DELETE | `/api/profiles/{id}` | حذف بروفايل |
-| GET | `/api/cards?q=&status=&profile=&limit=&offset=` | قائمة الكروت |
+| GET | `/api/cards?q=&status=&profile=&limit=&offset=&batch=&code=` | قائمة الكروت. `batch` بفلتر دفعة، و`code` بيرجع كارت واحد بالكود بالظبط |
 | POST | `/api/cards/batch` | توليد دفعة `{profile_id,count,batch,note,code_len}` |
 | POST | `/api/cards/import` | استيراد `{profile_id,codes:[],note}` |
-| GET | `/api/cards/{code}` | كارت واحد + جلساته |
+| GET | `/api/cards/batch/{batch}` | كل كروت دفعة (لإعادة الطبع من غير ما الأكواد تفضل في الذاكرة) |
+| GET | `/api/cards/{code}` | كارت واحد + جلساته (`card` كائن واحد مش مصفوفة) |
 | POST | `/api/cards/{code}/disable` | تعطيل |
 | POST | `/api/cards/{code}/enable` | تفعيل |
 | DELETE | `/api/cards/{code}` | حذف |
 | GET | `/api/active` | المتصلين دلوقتي |
 | POST | `/api/active/{mac}/kick` | قطع عميل |
 | GET | `/api/settings` | إعدادات صفحة الدخول |
-| PUT | `/api/settings` | حفظ `{net_name,phone,note}` |
+| PUT | `/api/settings` | حفظ `{net_name,phone,note,card_template}` — `card_template` 1/2/3 |
 | GET | `/api/backup` | نسخة كاملة من الكروت والبروفايلات |
 
 ## صفحة الدخول (openNDS FAS)

@@ -28,6 +28,8 @@ jobs:
       - name: test (host, race)
         working-directory: server
         run: |
+          gofmt -l . | tee /tmp/fmt.txt
+          test ! -s /tmp/fmt.txt
           go vet ./...
           go test -race -count=1 ./...
       - name: build

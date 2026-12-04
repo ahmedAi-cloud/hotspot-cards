@@ -23,7 +23,9 @@ func testServer(t *testing.T) *Server {
 	if err := os.WriteFile(stub, []byte(script), 0o755); err != nil {
 		t.Fatalf("stub: %v", err)
 	}
-	return &Server{store: st, nds: &NDS{Path: stub}, token: "t", version: "test", faskey: "k3y"}
+	srv := &Server{store: st, nds: &NDS{Path: stub}, token: "t", version: "test", faskey: "k3y"}
+	testCallsDir[srv] = dir
+	return srv
 }
 
 func fasBlob(mac, ip, hid, origin string) string {
@@ -327,4 +329,20 @@ func TestCardsByBatch(t *testing.T) {
 	if !strings.Contains(rec.Body.String(), `"total":5`) {
 		t.Fatalf("العدد غلط: %s", rec.Body.String()[:200])
 	}
+}
+
+// مسار سجل نداءات ndsctl لكل سيرفر اختبار
+var testCallsDir = map[*Server]string{}
+
+func readCalls(t *testing.T, s *Server) string {
+	t.Helper()
+	dir, ok := testCallsDir[s]
+	if !ok {
+		t.Fatal("مفيش مسار سجل للاختبار")
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "calls.log"))
+	if err != nil {
+		return ""
+	}
+	return string(b)
 }

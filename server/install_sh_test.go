@@ -109,6 +109,56 @@ func TestInstallShRequiresDNSMasqFull(t *testing.T) {
 	if !strings.Contains(sh, "apk update") || !strings.Contains(sh, "opkg update") {
 		t.Fatal("install.sh مش بيعمل update للفهرس قبل تسطيب dnsmasq-full")
 	}
+	// ممنوع إزالة dnsmasq قبل ما نلاقي بديل: لو التسطيب فشل بعد الإزالة،
+	// الراوتر بيقعد من غير DHCP/DNS والشبكة كلها بتقع
+	for _, want := range []string{
+		"apk add dnsmasq-full >/dev/null 2>&1 || _pkg_try=1", // المحاولة الأولى من غير إزالة
+		"apk del dnsmasq",                                     // خطة تانية لو الاستبدال المباشر فشل
+		"apk add dnsmasq >/dev/null 2>&1 || true",             // رجوع dnsmasq العادي لو فشل كل حاجة
+	} {
+		if !strings.Contains(sh, want) {
+			t.Fatalf("install.sh ناقص: %q", want)
+		}
+	}
+	if strings.Contains(sh, `die "تسطيب dnsmasq-full فشل`) {
+		t.Fatal("install.sh لسه بيوقف بعد فشل dnsmasq-full — لازم يرجّع dnsmasq ويكمل، والفحص في القسم 7 هو اللي يوقف")
+	}
+}
+
+// openNDS بيضيف أساسيات users_to_router لوحده (53/67/22/443)، ولازم الفحص يتأكد إنها
+// وصلت لـ ndsRTR — من غيرها SSH/DNS/DHCP على الراوتر بيتقفلوا
+func TestInstallShChecksRouterEssentials(t *testing.T) {
+	b, err := os.ReadFile("../install.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sh := string(b)
+	for _, want := range []string{
+		"for _p in 22 53 67 443; do",
+		"السماح الأساسي مش ظاهر في ndsRTR",
+	} {
+		if !strings.Contains(sh, want) {
+			t.Fatalf("install.sh ناقص: %q", want)
+		}
+	}
+}
+
+// لو فحص البوابة فشل، الخدمتين بيتوقفوا قبل الخروج عشان مايفضلش نص بوابة شغال
+func TestInstallShStopsServicesOnGatewayFailure(t *testing.T) {
+	b, err := os.ReadFile("../install.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sh := string(b)
+	if !strings.Contains(sh, "fail_gateway() {") {
+		t.Fatal("install.sh مفيهوش fail_gateway")
+	}
+	if strings.Count(sh, "fail_gateway \"") < 2 {
+		t.Fatal("فحص البوابة لسه بيستخدم die مباشرة بدل fail_gateway")
+	}
+	if !strings.Contains(sh, "/etc/init.d/opennds stop") || !strings.Contains(sh, "/etc/init.d/hotspotd stop") {
+		t.Fatal("fail_gateway مش بيوقف الخدمتين")
+	}
 }
 
 // الفحص بعد التسطيب لازم يبص على قواعد البوابة نفسها، مش على اللوج بس:

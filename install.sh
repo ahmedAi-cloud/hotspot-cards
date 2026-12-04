@@ -17,6 +17,15 @@ say() { printf '\033[1;32m==>\033[0m %s\n' "$1"; }
 warn() { printf '\033[1;33m[!]\033[0m %s\n' "$1" >&2; }
 die() { printf '\033[1;31m[x]\033[0m %s\n' "$1" >&2; exit 1; }
 
+# فشل في قواعد البوابة: بنوقف الخدمتين قبل الخروج، عشان مايفضلش نص بوابة شغال
+# على راوتر المستخدم بيستخدمه. الرسالة بتقول الحالة الحقيقية بعد الإيقاف.
+fail_gateway() {
+	/etc/init.d/opennds stop >/dev/null 2>&1 || true
+	/etc/init.d/hotspotd stop >/dev/null 2>&1 || true
+	warn "الخدمات اتوقفت (opennds + hotspotd). الشبكة دلوقتي راوتر عادي: مفيش بوابة ومفيش حدود. صلّح السبب اللي فوق وأعد التسطيب، أو شغّل uninstall.sh"
+	die "$1"
+}
+
 [ "$(id -u)" = "0" ] || die "لازم تشغله وأنت root"
 
 # من غير sha256sum مش هنقدر نتأكد من الملف، فبنقولها من الأول بصراحة
@@ -160,24 +169,43 @@ if dnsmasq_full_installed && dnsmasq_has_nftset; then
 else
 	say "بنسطّب dnsmasq-full (openNDS محتاجه للـ walledgarden)…"
 	# الفهرس ممكن يكون فاضي أو قديم على راوتر متسطّب من زمان، وapk/opkg بيقف وقتها
-	# برسالة "package not found" مش واضحة
+	# برسالة "package not found" مش واضحة.
+	# ومهم: مابنشيلش dnsmasq قبل ما نلاقي بديل مسطّب. لو التسطيب فشل بعد الإزالة،
+	# الراوتر بيقعد من غير DHCP/DNS والشبكة كلها بتقع. فبنحاول نستبدل الأول، والإزالة
+	# بقت خطة تانية، ولو الاتنين فشلوا بنرجّع dnsmasq القديم ونكمل بتحذير.
+	_pkg_try=""
 	if command -v apk >/dev/null 2>&1; then
 		apk update >/dev/null 2>&1 || true
-		apk del dnsmasq >/dev/null 2>&1 || true
-		apk add dnsmasq-full || die "تسطيب dnsmasq-full فشل — جرّب: apk update && apk add dnsmasq-full"
+		apk add dnsmasq-full >/dev/null 2>&1 || _pkg_try=1
+		if [ "$_pkg_try" = "1" ]; then
+			apk del dnsmasq >/dev/null 2>&1 || true
+			apk add dnsmasq-full >/dev/null 2>&1 || _pkg_try=2
+		fi
+		if [ "$_pkg_try" = "2" ]; then
+			apk add dnsmasq >/dev/null 2>&1 || true
+			warn "تسطيب dnsmasq-full فشل — رجّعت dnsmasq العادي عشان الشبكة تفضل شغالة. جرّب: apk update && apk add dnsmasq-full"
+		fi
 	elif command -v opkg >/dev/null 2>&1; then
 		opkg update >/dev/null 2>&1 || true
-		opkg remove dnsmasq >/dev/null 2>&1 || true
-		opkg install dnsmasq-full || die "تسطيب dnsmasq-full فشل — جرّب: opkg update && opkg install dnsmasq-full"
+		opkg install dnsmasq-full >/dev/null 2>&1 || _pkg_try=1
+		if [ "$_pkg_try" = "1" ]; then
+			opkg remove dnsmasq >/dev/null 2>&1 || true
+			opkg install dnsmasq-full >/dev/null 2>&1 || _pkg_try=2
+		fi
+		if [ "$_pkg_try" = "2" ]; then
+			opkg install dnsmasq >/dev/null 2>&1 || true
+			warn "تسطيب dnsmasq-full فشل — رجّعت dnsmasq العادي عشان الشبكة تفضل شغالة. جرّب: opkg update && opkg install dnsmasq-full"
+		fi
 	else
 		die "مش لاقي apk ولا opkg"
 	fi
 	/etc/init.d/dnsmasq restart >/dev/null 2>&1 || true
 	sleep 1
 	if ! dnsmasq_has_nftset; then
-		die "dnsmasq الموجود مش مبني بدعم nftset — openNDS مش هيقدر يظبط walledgarden والعملاء هياخدوا إنترنت من غير تسجيل. سطّب dnsmasq-full يدويًا وأعد المحاولة."
+		warn "dnsmasq الحالي مش فيه nftset — openNDS مش هيقدر يظبط walledgarden، والفحص في القسم 7 هيقول لو ده حصل فعلًا. سطّب dnsmasq-full يدويًا لو عايز تتأكد."
+	else
+		say "dnsmasq-full اتسطّب وفيه nftset ✓"
 	fi
-	say "dnsmasq-full اتسطّب وفيه nftset ✓"
 fi
 
 # ---------- 3) كلمة السر
@@ -466,8 +494,16 @@ if [ -n "$NF" ]; then
 	if ! nft list chain "$NF" nds_filter ndsNET 2>/dev/null | grep -q "@walledgarden"; then
 		warn "مفيش قاعدة سماح للـ walledgarden في ndsNET — المواقع المسموحة قبل الدخول مش هتشتغل (صفحة الدخول على الراوتر مش متأثرة)"
 	fi
-	nft list chain "$NF" nds_filter ndsNET 2>/dev/null | grep -q "reject" || die "ndsNET مفيهاش قاعدة رفض في الآخر — يعني عميل مش مسجل بياخد إنترنت كامل. شوف: nft list chain $NF nds_filter ndsNET"
-	nft list chain "$NF" nds_filter ndsRTR 2>/dev/null | grep -q "$FAS_PORT" || die "البورت $FAS_PORT (صفحة الدخول) مش مسموح من العميل للراوتر — الموبايل هيقول ERR_CONNECTION_REFUSED. شوف: nft list chain $NF nds_filter ndsRTR وتأكد: uci get opennds.@opennds[0].users_to_router"
+	nft list chain "$NF" nds_filter ndsNET 2>/dev/null | grep -q "reject" || fail_gateway "ndsNET مفيهاش قاعدة رفض في الآخر — يعني عميل مش مسجل بياخد إنترنت كامل. شوف: nft list chain $NF nds_filter ndsNET"
+	nft list chain "$NF" nds_filter ndsRTR 2>/dev/null | grep -q "$FAS_PORT" || fail_gateway "البورت $FAS_PORT (صفحة الدخول) مش مسموح من العميل للراوتر — الموبايل هيقول ERR_CONNECTION_REFUSED. شوف: nft list chain $NF nds_filter ndsRTR وتأكد: uci get opennds.@opennds[0].users_to_router"
+	# openNDS بيضيف أساسيات users_to_router لوحده (udp 53/67 وtcp 22/443) قبل قواعدنا —
+	# create_client_ruleset في libopennds.sh:1777 (10.3.1) و:1968 (11.2.0). بنتأكد إنها
+	# وصلت فعلًا لـ ndsRTR، لأن السلسلة آخرها رفض: من غيرها SSH/DNS/DHCP على الراوتر بيتقفلوا.
+	_missing=""
+	for _p in 22 53 67 443; do
+		nft list chain "$NF" nds_filter ndsRTR 2>/dev/null | grep -q "dport $_p " || _missing="$_missing $_p"
+	done
+	[ -z "$_missing" ] || warn "السماح الأساسي مش ظاهر في ndsRTR:$_missing — لو SSH أو DNS أو DHCP على الراوتر اتقفلوا، ده السبب. شوف: nft list chain $NF nds_filter ndsRTR"
 	say "قواعد البوابة في nft ($NF nds_filter): ndsNET آخرها رفض، والبورت $FAS_PORT مسموح للراوتر ✓"
 else
 	warn "مفيش جدول nft اسمه nds_filter (لا inet ولا ip) — openNDS يمكن مش شغال. شوف: nft list tables وlogread | tail -50"

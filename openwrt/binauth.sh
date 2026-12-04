@@ -90,12 +90,15 @@ else
 		# بنحددها كلها حتى لو صفر: الصفر عند openNDS معناه "من غير حد"،
 		# ولو سيبناها فاضية ممكن openNDS يطبّق الحد الافتراضي من الإعدادات على كارت مفتوح.
 		sessiontimeout="$HC_SESS"
+		# openNDS 10.x بيقرا الاسم ده (session_length) و11.x بيقرا sessiontimeout.
+		# بنحط الاتنين عشان نفس السكربت يشتغل على النسختين.
+		session_length="$HC_SESS"
 		upload_rate="$HC_UP"
 		download_rate="$HC_DOWN"
 		upload_quota="$HC_UPQ"
 		download_quota="$HC_DNQ"
 
-		hc_log "كارت $HC_CODE — تحميل $HC_DOWN كيلوبت/ث، رفع $HC_UP كيلوبت/ث، داتا $HC_DNQ/$HC_UPQ كيلوبايت، جلسة $HC_SESS دقيقة"
+		hc_log "كارت $HC_CODE — تحميل $HC_DOWN كيلوبت/ث، رفع $HC_UP كيلوبت/ث، داتا $HC_DNQ/$HC_UPQ كيلوبايت، جلسة $HC_SESS ثانية"
 		;;
 	esac
 fi

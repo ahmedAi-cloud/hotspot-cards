@@ -255,9 +255,59 @@ else
 	warn "لو عايز تقفل البورت على جهاز واحد: ADMIN_MAC=AA:BB:CC:DD:EE:FF sh install.sh"
 fi
 
+# --- binauth-place: مكان سكربت BinAuth حسب نسخة openNDS ---
+# 11.x: binauth_log.sh بيقرا uci custombinauth، ولو فاضي بيرجع للمسار الثابت.
+# 10.x (اللي جاي مع 25.12 من routing feed): المسار الثابت مكتوب جوه السكربت
+# نفسه (custombinauthpath="/usr/lib/opennds/custombinauth.sh") ومفيش خيار uci أصلاً.
+opennds_version() {
+	if command -v apk >/dev/null 2>&1; then
+		_v="$(apk info opennds 2>/dev/null | sed -n 's/^opennds-\([0-9][0-9.]*\)-r[0-9].*/\1/p' | head -1)"
+		if [ -n "$_v" ]; then
+			printf '%s' "$_v"
+			return 0
+		fi
+	fi
+	if command -v opkg >/dev/null 2>&1; then
+		_v="$(opkg list-installed opennds 2>/dev/null | awk 'NR==1{print $3}' | sed -e 's/-r[0-9].*$//' -e 's/-[0-9].*$//')"
+		if [ -n "$_v" ]; then
+			printf '%s' "$_v"
+			return 0
+		fi
+	fi
+	printf '%s' ""
+}
+
+binauth_place() { # binauth_place MASTER ROOT → "VERSION MECH FIXEDPATH"
+	_master="$1"
+	_root="$2"
+	_fixed="$_root/usr/lib/opennds/custombinauth.sh"
+	_log=""
+	for _c in "$_root/usr/lib/opennds/binauth_log.sh" "$_root/usr/lib/opennds/binauth_log"; do
+		if [ -f "$_c" ]; then
+			_log="$_c"
+			break
+		fi
+	done
+	_ver="$(opennds_version)"
+	_mech="uci"
+	case "$_ver" in
+	10.* | 9.* | 8.*) _mech="fixed" ;;
+	"")
+		if [ -n "$_log" ] && grep -q "custombinauthpath" "$_log" 2>/dev/null; then
+			_mech="fixed"
+		fi
+		;;
+	esac
+	# بنحط نسخة على المسار الثابت دايماً: 10.x مش بيقرا غيره، و11.x بيرجع له لو uci فاضي
+	mkdir -p "$_root/usr/lib/opennds" 2>/dev/null || true
+	if cp -f "$_master" "$_fixed" 2>/dev/null; then
+		chmod 0755 "$_fixed" 2>/dev/null || true
+	fi
+	printf '%s %s %s' "${_ver:-unknown}" "$_mech" "$_fixed"
+}
+# --- binauth-place end ---
+
 # BinAuth: بيتأكد إن الجلسة جاية من صفحتنا ويسجل الحدود.
-# لازم حاجتين مع بعض: option binauth يشاور على سكربت openNDS (اللي بينده),
-# وcustombinauth يشاور على سكربتنا (اللي بيتحمّل جواه). من غير الأولى مفيش نداء أصلاً.
 BINAUTH_LOG=""
 for c in /usr/lib/opennds/binauth_log.sh /usr/lib/opennds/binauth_log; do
 	if [ -x "$c" ]; then
@@ -265,17 +315,26 @@ for c in /usr/lib/opennds/binauth_log.sh /usr/lib/opennds/binauth_log; do
 		break
 	fi
 done
-if [ -n "$BINAUTH_SRC" ]; then
-	install -m 0755 "$BINAUTH_SRC" "$DIR/binauth.sh"
-	case "$BINAUTH_SRC" in /tmp/*) rm -f "$BINAUTH_SRC" ;; esac
-	uci -q set opennds.@opennds[0].custombinauth="$DIR/binauth.sh"
-	if [ -n "$BINAUTH_LOG" ]; then
-		uci -q set opennds.@opennds[0].binauth="$BINAUTH_LOG"
-		say "BinAuth اتسطّب: $DIR/binauth.sh (بينده من $BINAUTH_LOG)"
-	else
-		warn "مش لاقي binauth_log.sh بتاع openNDS — الحدود هتتطبق بالـ ndsctl بس، مش من أول لحظة"
-	fi
-	uci -q commit opennds
+install -m 0755 "$BINAUTH_SRC" "$DIR/binauth.sh"
+case "$BINAUTH_SRC" in /tmp/*) rm -f "$BINAUTH_SRC" ;; esac
+BINAUTH_INFO="$(binauth_place "$DIR/binauth.sh" "")"
+BINAUTH_VER="${BINAUTH_INFO%% *}"
+BINAUTH_REST="${BINAUTH_INFO#* }"
+BINAUTH_MECH="${BINAUTH_REST%% *}"
+BINAUTH_FIXED="${BINAUTH_REST#* }"
+if [ -n "$BINAUTH_LOG" ]; then
+	uci -q set opennds.@opennds[0].binauth="$BINAUTH_LOG"
+fi
+# الخيار ده بيستخدمه 11.x؛ 10.x بيتجاهله وبيقرا المسار الثابت
+uci -q set opennds.@opennds[0].custombinauth="$DIR/binauth.sh"
+uci -q commit opennds
+say "BinAuth: openNDS $BINAUTH_VER — الميكانيزم: $BINAUTH_MECH"
+say "  الأصل: $DIR/binauth.sh | نسخة على: $BINAUTH_FIXED"
+if command -v logger >/dev/null 2>&1; then
+	logger -t hotspotd-install "BinAuth: openNDS $BINAUTH_VER mech=$BINAUTH_MECH master=$DIR/binauth.sh fixed=$BINAUTH_FIXED"
+fi
+if [ -z "$BINAUTH_LOG" ]; then
+	warn "مش لاقي binauth_log.sh بتاع openNDS — الحدود هتتطبق بالـ ndsctl بس، مش من أول لحظة"
 fi
 
 # التسريع لازم يبقى مقفول وإلا السرعة والحدود مش هتتحكم

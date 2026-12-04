@@ -203,3 +203,51 @@ openNDS عنده مسارين بياخدوا نفس الرقم بوحدتين م
   بيكمل بتحذير، والنتيجة إن الجهاز بيدخل من غير حدود من أول لحظة — يعني الحدود كلها
   اللي في الملف ده مش شغالة.
 - `hotspotd.init` لو مش موجود ولا نزل، بيتكتب من الأول جوه السكربت (نفس المحتوى).
+
+## 11. مكان سكربت BinAuth حسب نسخة openNDS (مهم على 25.12)
+
+**OpenWrt 25.12 بييجي مع openNDS 10.3.1 من الـ routing feed، مش 11.x.** والنسختين
+بياخدوا سكربتنا من مكانين مختلفين:
+
+| النسخة | إزاي بتلاقي السكربت | السطر |
+|---|---|---|
+| 10.3.1 | مسار ثابت جوه `binauth_log.sh` نفسه: `custombinauthpath="/usr/lib/opennds/custombinauth.sh"` وبعدين `. $custombinauthpath` | `forward_authentication_service/binauth/binauth_log.sh:294-297` |
+| 11.x | `custombinauthpath=$(ndscfg get_option_from_config custombinauth)` — يعني خيار uci، ولو فاضي بيرجع لنفس المسار الثابت | `binauth_log.sh:296-299` |
+
+10.3.1 **مفيهاش خيار `custombinauth` أصلاً**، فلو حطينا السكربت في `/etc/hotspotd/binauth.sh`
+بس وظبطناه في uci، النسخة دي مش هتلاقيه وهتشتغل بالافتراضي — يعني مفيش سرعة ولا داتا
+من أول لحظة.
+
+**اللي بيعمله install.sh دلوقتي:** بيحط الأصل في `/etc/hotspotd/binauth.sh`، ونسخة على
+`/usr/lib/opennds/custombinauth.sh` (المسار اللي 10.x بيقراه)، **وكمان** بيظبط
+`custombinauth` في uci لـ 11.x. بيعرف النسخة من `apk info opennds` أو
+`opkg list-installed opennds`، ولو مش عارف بيرجع لقراءة `custombinauthpath` من
+`binauth_log.sh` نفسه. وبيطبع في اللوج (وسطر في `logread`) إيه الميكانيزم اللي اشتغل.
+
+**السكربت نفسه بيغطي النسختين:** بيعرّف `sessiontimeout` (11.x) و`session_length`
+(10.x) بنفس القيمة، وباقي الأسماء (`upload_rate`/`download_rate`/`upload_quota`/
+`download_quota`) واحدة في النسختين. والـ custom بيوصل في `$7` في نداء `auth_client`
+في النسختين.
+
+### أوامر التحقق
+
+```sh
+apk info opennds | head -2                 # أو: opkg list-installed opennds
+ls -l /usr/lib/opennds/custombinauth.sh    # لازم موجود وقابل للتنفيذ (10.x بيقراه)
+ls -l /etc/hotspotd/binauth.sh             # الأصل
+uci get opennds.@opennds[0].custombinauth  # لـ 11.x
+logread | grep hotspotd-install            # سطر فيه mech=... ونسخة openNDS
+logread | grep hotspotd-binauth            # بعد أول دخول بكارت
+```
+
+### حاجتين لازم تتعرف
+
+1. **مصيدة الـ 60× (القسم 7ج) مش موجودة في 10.3.1** — `auth.c` هناك بيحط
+   `client->session_end = now + seconds` على طول (سطر 234) من غير مقارنة بـ
+   `60 × sessiontimeout`. يعني الخطر ده خاص بـ 11.x.
+   **بس `sessiontimeout='0'` لسه صح على 10.3.1**، لسبب تاني: كارت من غير حد وقت
+   (SessionMin = 0، كارت داتا بس) بيسيب `seconds = 0`، وopenNDS ساعتها بيرجع للقيمة
+   العامة ويقطع الجلسة عند 1440 دقيقة. بالصفر مفيش قطع من عنده، والـ poll بتاعنا هو
+   اللي بيقرر.
+2. **`auto_run` مش موجود في 10.3.1** — `conf.c` هناك مفيهوش السطر ده. وجوده في
+   `/etc/config/opennds` مش بيضر (خيار زيادة محدش بيقراه)، فسايبينه عشان 11.x.

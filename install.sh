@@ -211,11 +211,14 @@ if [ -n "$FASKEY_OLD" ]; then
 else
 	FASKEY="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 fi
-say "عنوان الواجهة: $LAN_IP:8080"
+# بورت صفحة الدخول (FAS). متغير واحد عشان مايتعارضش بين uci والفحص
+FAS_PORT=2080
+API_PORT=8080
+say "عنوان الواجهة: $LAN_IP:$API_PORT"
 
 cat > "$CONF" <<EOF
-API_ADDR="$LAN_IP:8080"
-FAS_ADDR=":2080"
+API_ADDR="$LAN_IP:$API_PORT"
+FAS_ADDR=":$FAS_PORT"
 DB_PATH="$DIR/cards.db.json"
 NDSCTL="$NDSCTL_BIN"
 POLL_SECS="20"
@@ -271,7 +274,7 @@ uci -q batch <<EOF
 set opennds.@opennds[0].enabled='1'
 set opennds.@opennds[0].gatewayinterface='$GW_IF'
 set opennds.@opennds[0].gatewayname='Hotspot'
-set opennds.@opennds[0].fasport='2080'
+set opennds.@opennds[0].fasport='$FAS_PORT'
 set opennds.@opennds[0].faspath='/fas'
 set opennds.@opennds[0].fas_secure_enabled='1'
 set opennds.@opennds[0].faskey='$FASKEY'
@@ -285,12 +288,20 @@ set opennds.@opennds[0].authidletimeout='0'
 commit opennds
 EOF
 
-# ---------- 5ب) السماح للبرنامج بالوصول من جهاز الإدارة على الشبكة
-# openNDS بيقفل كل حاجة على الراوتر ما عدا خدمات التشغيل، فلازم نسمح ببورت 8080
-if ! uci -q get opennds.@opennds[0].users_to_router 2>/dev/null | grep -q "8080"; then
-	uci add_list opennds.@opennds[0].users_to_router='allow tcp port 8080'
-	uci commit opennds
-fi
+# ---------- 5ب) السماح للبورتين من الشبكة الداخلية
+# openNDS بيقفل كل حاجة على الراوتر ما عدا خدمات التشغيل، وآخر سلسلة ndsRTR رفض.
+# لازم نسمح بحاجتين: 8080 لوحة الإدارة، و2080 صفحة الدخول نفسها.
+# openNDS بيضيف سماح للـ fasport لوحده بس بشرط fasremotefqdn == gatewayfqdn
+# (src/fw_iptables.c:463)، وإحنا حاطين gatewayfqdn='disable' وfasremotefqdn='disabled'،
+# فالشرط مش بيتحقق والعميل بياخد ERR_CONNECTION_REFUSED على صفحة الدخول.
+# ماينفعش نحل ده بـ fasremotefqdn='disable': ساعتها openNDS بيحاول يعمل resolve
+# للدومين "disable" (fw_iptables.c:401) وبيعطل. فالسماح لازم يكون من ناحيتنا.
+for _port in $API_PORT $FAS_PORT; do
+	if ! uci -q get opennds.@opennds[0].users_to_router 2>/dev/null | grep -q "port $_port"; then
+		uci add_list opennds.@opennds[0].users_to_router="allow tcp port $_port"
+		uci commit opennds
+	fi
+done
 
 # قاعدة الفايروول: البورت 8080 من الشبكة الداخلية بس، ولو حطيت MAC الجهاز بيتقفل عليه
 uci -q batch <<EOF
@@ -441,10 +452,12 @@ if nft list table inet nds_filter >/dev/null 2>&1; then
 	nft list set inet nds_filter walledgarden >/dev/null 2>&1 || die "openNDS ماعملش set الـ walledgarden في nft. جرّب: /etc/init.d/opennds restart وبعدها nft list table inet nds_filter | head -30 وlogread | grep -i walledgarden"
 	nft list chain inet nds_filter ndsNET 2>/dev/null | grep -q "@walledgarden" || die "مفيش قاعدة سماح للـ walledgarden في ndsNET — العملاء مش هيوصلوا لصفحة الدخول. شوف: logread | grep -i walledgarden"
 	nft list chain inet nds_filter ndsNET 2>/dev/null | grep -q "reject" || die "ndsNET مفيهاش قاعدة رفض في الآخر — يعني عميل مش مسجل بياخد إنترنت كامل. شوف: nft list chain inet nds_filter ndsNET"
+	nft list chain inet nds_filter ndsRTR 2>/dev/null | grep -q "dport $FAS_PORT" || die "البورت $FAS_PORT (صفحة الدخول) مش مسموح من العميل للراوتر — الموبايل هيقول ERR_CONNECTION_REFUSED. شوف: nft list chain inet nds_filter ndsRTR، وتأكد: uci get opennds.@opennds[0].users_to_router"
 	say "قواعد البوابة في nft: set الـ walledgarden وقاعدة السماح موجودين، وآخر ndsNET رفض ✓"
 elif iptables -S ndsNET >/dev/null 2>&1; then
 	# openNDS 10.x على iptables: نفس الفكرة، والـ walledgarden ساعتها ipset
 	iptables -S ndsNET | grep -qE -- "-j (REJECT|DROP)" || die "سلسلة ndsNET مفيهاش رفض — عميل مش مسجل بياخد إنترنت كامل. شوف: iptables -S ndsNET"
+	iptables -S ndsRTR 2>/dev/null | grep -q "dport $FAS_PORT" || die "البورت $FAS_PORT (صفحة الدخول) مش مسموح من العميل للراوتر — الموبايل هيقول ERR_CONNECTION_REFUSED. شوف: iptables -S ndsRTR وuci get opennds.@opennds[0].users_to_router"
 	if ipset list walledgarden >/dev/null 2>&1; then
 		say "قواعد البوابة في iptables: ndsNET فيها رفض، وset الـ walledgarden موجود ✓"
 	else

@@ -309,3 +309,36 @@ logread | grep -iE "walledgarden|Dnsmasq reload"   # مفيش ولا سطر فش
 - الفحص بيشتغل على القواعد الحية: قواعد `preauthenticated_users` بتتزاد في أول
   السلسلة (`index 2`)، والرفض بيفضل آخرها. يعني الفحص بيثبت إن البوابة بتقفل
   العميل اللي مش مسجل، وإن البوابة نفسها مفتوحة له قبل الدخول.
+
+## 13. بورت صفحة الدخول (2080) لازم يكون مسموح من العميل للراوتر
+
+**العَرَض:** الموبايل بياخد تحويل البوابة صح، وبعدين بيقول
+`http://192.168.50.1:2080/fas?... net::ERR_CONNECTION_REFUSED`.
+
+**السبب:** openNDS بيقفل كل حاجة على الراوتر ما عدا خدمات التشغيل، وآخر سلسلة
+`ndsRTR` رفض. سطر السماح لبورت الـ FAS openNDS بيضيفه بنفسه، **بس بشرط**:
+
+```c
+if (fas_port != 0 && fas_port != gw_port && strcmp(fas_remoteip, gw_ip) == 0 && strcmp(fas_remotefqdn, gw_fqdn) == 0)
+```
+
+(`src/fw_iptables.c:463`). إحنا حاطين `gatewayfqdn='disable'`، و`fasremotefqdn`
+الافتراضي `disabled` — القيمتين مختلفتين، فالشرط مش بيتحقق ومفيش سطر بيسمح بـ 2080.
+
+**ممنوع الحل الغلط:** `fasremotefqdn='disable'` بيعدّي شرط المقارنة، بس `fw_iptables.c:401`
+بيشوف إن القيمة مش `disabled` فيحاول يعمل `resolve_fqdn "disable"` — يعني openNDS
+بيحاول يحل دومين اسمه disable وبيعطل.
+
+**الحل الصح:** السماح من ناحيتنا — `users_to_router` فيها `allow tcp port 8080`
+و`allow tcp port 2080` (`install.sh` القسم 5ب، البورتين في متغيرين `API_PORT` و`FAS_PORT`).
+
+**أوامر التحقق:**
+
+```sh
+uci get opennds.@opennds[0].users_to_router          # لازم 8080 و2080
+nft list chain inet nds_filter ndsRTR | grep 2080    # لازم: tcp dport 2080 counter accept
+ss -ltnp | grep 2080                                 # لازم hotspotd سامع على 0.0.0.0:2080
+```
+
+الفحص ده بقى جزء من القسم 7 في `install.sh`: لو `ndsRTR` مفيهاش البورت، التسطيب بيقف
+ويقول السبب، لأن من غيرها محدش يقدر يدخل أصلاً.

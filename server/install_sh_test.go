@@ -131,3 +131,23 @@ func TestInstallShChecksGatewayRules(t *testing.T) {
 		}
 	}
 }
+
+// صفحة الدخول على 2080 لازم تكون مسموحة من العميل للراوتر، وإلا الموبايل
+// بياخد ERR_CONNECTION_REFUSED (openNDS مش بيضيف السماح لوحده لما gatewayfqdn=disable)
+func TestInstallShAllowsFASPortToRouter(t *testing.T) {
+	b, err := os.ReadFile("../install.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sh := string(b)
+	for _, want := range []string{
+		"FAS_PORT=2080",
+		"add_list opennds.@opennds[0].users_to_router",
+		"for _port in $API_PORT $FAS_PORT",
+		"dport $FAS_PORT",
+	} {
+		if !strings.Contains(sh, want) {
+			t.Fatalf("install.sh ناقص: %q", want)
+		}
+	}
+}

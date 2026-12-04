@@ -335,7 +335,7 @@ func (s *Server) handleCardDisable(disabled bool) http.HandlerFunc {
 }
 
 func (s *Server) handleCardRenew(w http.ResponseWriter, r *http.Request) {
-	c, err := s.store.RenewCard(r.PathValue("code"), time.Now().Unix())
+	c, err := s.store.RenewCard(r.PathValue("code"), time.Now().Unix(), remoteHost(r.RemoteAddr))
 	if err != nil {
 		writeErr(w, 400, err.Error())
 		return

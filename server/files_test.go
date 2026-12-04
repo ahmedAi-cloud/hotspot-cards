@@ -342,6 +342,10 @@ func TestRenewCard(t *testing.T) {
 	if c.UsedBytes != 0 || c.UsedSec != 0 || c.FirstUsed == 0 || c.Disabled {
 		t.Fatalf("الكارت مش متجدد صح: %+v", c)
 	}
+	// الاستهلاك القديم محفوظ في سجل التجديدات
+	if len(c.Renewals) != 1 || c.Renewals[0].UsedBytes != 900*1024*1024 || c.Renewals[0].At == 0 {
+		t.Fatalf("سجل التجديد ناقص: %+v", c.Renewals)
+	}
 	// الجلسة القديمة اتقفلت، فالدخول بجهاز جديد بيشتغل من غير مشاكل
 	if _, ok := srv.store.ActiveSessionByMAC("AA:BB:CC:00:11:22"); ok {
 		t.Fatal("الجلسة القديمة لسه شغالة بعد التجديد")

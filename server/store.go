@@ -37,6 +37,15 @@ type Card struct {
 	UsedSec   int64  `json:"used_sec"`
 	UsedBytes int64  `json:"used_bytes"`
 	Disabled  bool   `json:"disabled"`
+	// آخر تجديدات: الاستهلاك اللي اتصفّر ووقت التجديد (آخر 10)
+	Renewals []Renewal `json:"renewals,omitempty"`
+}
+
+type Renewal struct {
+	At        int64  `json:"at"`
+	UsedSec   int64  `json:"used_sec"`
+	UsedBytes int64  `json:"used_bytes"`
+	By        string `json:"by,omitempty"`
 }
 
 type Session struct {
@@ -519,7 +528,7 @@ func (s *Store) ImportCards(profileID string, codes []string, note string) (adde
 }
 
 // RenewCard: بيفتح الكارت من جديد — استهلاك صفر وصلاحية من دلوقتي.
-func (s *Store) RenewCard(code string, now int64) (*Card, error) {
+func (s *Store) RenewCard(code string, now int64, by string) (*Card, error) {
 	code = normalizeCode(code)
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -533,6 +542,12 @@ func (s *Store) RenewCard(code string, now int64) (*Card, error) {
 			sess.Ended = now
 		}
 	}
+	// نسجّل الاستهلاك القديم قبل التصفير، عشان التجديد مايمسحش أثر البيع
+	c.Renewals = append(c.Renewals, Renewal{At: now, UsedSec: c.UsedSec, UsedBytes: c.UsedBytes, By: by})
+	if len(c.Renewals) > 10 {
+		c.Renewals = c.Renewals[len(c.Renewals)-10:]
+	}
+	log.Printf("تجديد الكارت %s من %s: استهلاك قبل التصفير %d ثانية / %d بايت", code, by, c.UsedSec, c.UsedBytes)
 	c.UsedSec = 0
 	c.UsedBytes = 0
 	c.FirstUsed = now

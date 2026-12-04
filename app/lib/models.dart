@@ -154,6 +154,7 @@ class ActiveItem {
   final String mac;
   final String ip;
   final int start;
+  final int lastSeen;
   final int limitSec;
   final String profileName;
 
@@ -163,6 +164,7 @@ class ActiveItem {
     required this.mac,
     required this.ip,
     required this.start,
+    required this.lastSeen,
     required this.limitSec,
     required this.profileName,
   });
@@ -173,6 +175,7 @@ class ActiveItem {
         mac: (j['mac'] ?? '').toString(),
         ip: (j['ip'] ?? '').toString(),
         start: _i(j['start']),
+        lastSeen: _i(j['last_seen']),
         limitSec: _i(j['limit_sec']),
         profileName: (j['profile_name'] ?? '').toString(),
       );

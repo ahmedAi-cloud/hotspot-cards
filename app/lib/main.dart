@@ -497,7 +497,10 @@ class _ActiveScreenState extends State<ActiveScreen> {
                         separatorBuilder: (_, __) => const SizedBox(height: 8),
                         itemBuilder: (ctx, i) {
                           final it = _items[i];
-                          final elapsed = DateTime.now().millisecondsSinceEpoch ~/ 1000 - it.start;
+                          // المدة بتيجي من آخر قراءة للسيرفر (last_seen) مش من ساعة الجهاز
+                          final serverNow =
+                              it.lastSeen > it.start ? it.lastSeen : it.start;
+                          final elapsed = serverNow - it.start;
                           return Card(
                             elevation: 0,
                             shape: RoundedRectangleBorder(
@@ -576,6 +579,8 @@ class _CardsScreenState extends State<CardsScreen> {
   String _status = 'all';
   List<CardItem> _cards = [];
   int _total = 0;
+  int _offset = 0;
+  static const int _pageSize = 200;
   bool _loading = true;
   String? _error;
 
@@ -588,7 +593,8 @@ class _CardsScreenState extends State<CardsScreen> {
   Future<void> _load() async {
     setState(() => _loading = true);
     try {
-      final cards = await widget.api.cards(q: _q.text.trim(), status: _status);
+      final cards = await widget.api.cards(
+          q: _q.text.trim(), status: _status, limit: _pageSize, offset: _offset);
       final total = await widget.api.cardsTotal(q: _q.text.trim(), status: _status);
       if (!mounted) return;
       setState(() {
@@ -604,6 +610,41 @@ class _CardsScreenState extends State<CardsScreen> {
         _loading = false;
       });
     }
+  }
+
+  // تنقل بين صفحات الكروت — القائمة مش بتتقص على أول 300
+  Widget _pager() {
+    if (_total <= _pageSize) return const SizedBox.shrink();
+    final from = _total == 0 ? 0 : _offset + 1;
+    final to = (_offset + _cards.length).clamp(0, _total);
+    final hasPrev = _offset > 0;
+    final hasNext = _offset + _pageSize < _total;
+    return Row(mainAxisSize: MainAxisSize.min, children: [
+      IconButton(
+        tooltip: 'السابق',
+        visualDensity: VisualDensity.compact,
+        onPressed: hasPrev
+            ? () {
+                setState(() => _offset = (_offset - _pageSize).clamp(0, _total));
+                _load();
+              }
+            : null,
+        icon: const Icon(Icons.chevron_left, size: 20),
+      ),
+      Text('$from-$to من $_total',
+          style: const TextStyle(fontSize: 12.5, color: Colors.black54)),
+      IconButton(
+        tooltip: 'التالي',
+        visualDensity: VisualDensity.compact,
+        onPressed: hasNext
+            ? () {
+                setState(() => _offset = _offset + _pageSize);
+                _load();
+              }
+            : null,
+        icon: const Icon(Icons.chevron_right, size: 20),
+      ),
+    ]);
   }
 
   Future<void> _toggle(CardItem c) async {
@@ -685,7 +726,10 @@ class _CardsScreenState extends State<CardsScreen> {
                 label: Text(e.value, style: const TextStyle(fontSize: 12.5)),
                 selected: _status == e.key,
                 onSelected: (_) {
-                  setState(() => _status = e.key);
+                  setState(() {
+                    _status = e.key;
+                    _offset = 0;
+                  });
                   _load();
                 },
               ),
@@ -693,6 +737,8 @@ class _CardsScreenState extends State<CardsScreen> {
             ],
             const Spacer(),
             Text('$_total كارت', style: const TextStyle(fontSize: 13, color: Colors.black54)),
+            const SizedBox(width: 10),
+            _pager(),
           ]),
           const SizedBox(height: 10),
           if (_error != null)

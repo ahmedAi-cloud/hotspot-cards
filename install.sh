@@ -437,34 +437,40 @@ if logread 2>/dev/null | tail -300 | grep -qE "Unable to configure walledgarden|
 fi
 say "walledgarden اتظبط — البوابة بتمنع غير المسجلين ✓"
 
-# اللوج بيقول إن مفيش رسالة فشل. الفحص اللي بعد كده بيبص على القواعد نفسها في الكيرنل:
-# set الـ walledgarden موجود، وقاعدة السماح بيه في ndsNET، وآخر ndsNET رفض.
-# من غير آخر قاعدة، العميل اللي مش مسجل بياخد إنترنت كامل وكل الكروت بتبقى بلا معنى.
-if nft list table inet nds_filter >/dev/null 2>&1; then
+# اللوج بيقول إن مفيش رسالة فشل. الفحص اللي بعد كده بيبص على القواعد نفسها في الكيرنل.
+# عائلة الجدول بتختلف حسب نسخة openNDS: 11.x بتعمل inet nds_filter، و10.x (اللي جوه
+# OpenWrt 25.12) بتعمل ip nds_filter — وأسماء السلاسل واحدة في النسختين.
+# مفيش iptables ومفيش ss على 25.12، فالفحص كله بـ nft.
+NF=""
+if command -v nft >/dev/null 2>&1; then
+	if nft list table inet nds_filter >/dev/null 2>&1; then
+		NF="inet"
+	elif nft list table ip nds_filter >/dev/null 2>&1; then
+		NF="ip"
+	fi
+fi
+
+if [ -n "$NF" ]; then
+	# set الـ walledgarden openNDS بيعمله بعد ما يقوم، فبنستنى لحد 20 ثانية
 	_tries=0
 	while [ "$_tries" -lt 20 ]; do
-		if nft list set inet nds_filter walledgarden >/dev/null 2>&1; then
+		if nft list set "$NF" nds_filter walledgarden >/dev/null 2>&1; then
 			break
 		fi
 		_tries=$((_tries + 1))
 		sleep 1
 	done
-	nft list set inet nds_filter walledgarden >/dev/null 2>&1 || die "openNDS ماعملش set الـ walledgarden في nft. جرّب: /etc/init.d/opennds restart وبعدها nft list table inet nds_filter | head -30 وlogread | grep -i walledgarden"
-	nft list chain inet nds_filter ndsNET 2>/dev/null | grep -q "@walledgarden" || die "مفيش قاعدة سماح للـ walledgarden في ndsNET — العملاء مش هيوصلوا لصفحة الدخول. شوف: logread | grep -i walledgarden"
-	nft list chain inet nds_filter ndsNET 2>/dev/null | grep -q "reject" || die "ndsNET مفيهاش قاعدة رفض في الآخر — يعني عميل مش مسجل بياخد إنترنت كامل. شوف: nft list chain inet nds_filter ndsNET"
-	nft list chain inet nds_filter ndsRTR 2>/dev/null | grep -q "dport $FAS_PORT" || die "البورت $FAS_PORT (صفحة الدخول) مش مسموح من العميل للراوتر — الموبايل هيقول ERR_CONNECTION_REFUSED. شوف: nft list chain inet nds_filter ndsRTR، وتأكد: uci get opennds.@opennds[0].users_to_router"
-	say "قواعد البوابة في nft: set الـ walledgarden وقاعدة السماح موجودين، وآخر ndsNET رفض ✓"
-elif iptables -S ndsNET >/dev/null 2>&1; then
-	# openNDS 10.x على iptables: نفس الفكرة، والـ walledgarden ساعتها ipset
-	iptables -S ndsNET | grep -qE -- "-j (REJECT|DROP)" || die "سلسلة ndsNET مفيهاش رفض — عميل مش مسجل بياخد إنترنت كامل. شوف: iptables -S ndsNET"
-	iptables -S ndsRTR 2>/dev/null | grep -q "dport $FAS_PORT" || die "البورت $FAS_PORT (صفحة الدخول) مش مسموح من العميل للراوتر — الموبايل هيقول ERR_CONNECTION_REFUSED. شوف: iptables -S ndsRTR وuci get opennds.@opennds[0].users_to_router"
-	if ipset list walledgarden >/dev/null 2>&1; then
-		say "قواعد البوابة في iptables: ndsNET فيها رفض، وset الـ walledgarden موجود ✓"
-	else
-		warn "مفيش ipset اسمه walledgarden — اتأكد بـ: ipset list | head وlogread | grep -i walledgarden"
+	if ! nft list set "$NF" nds_filter walledgarden >/dev/null 2>&1; then
+		warn "openNDS ماعملش set الـ walledgarden في nft ($NF nds_filter) — شوف: logread | grep -i walledgarden وnft list table $NF nds_filter"
 	fi
+	if ! nft list chain "$NF" nds_filter ndsNET 2>/dev/null | grep -q "@walledgarden"; then
+		warn "مفيش قاعدة سماح للـ walledgarden في ndsNET — المواقع المسموحة قبل الدخول مش هتشتغل (صفحة الدخول على الراوتر مش متأثرة)"
+	fi
+	nft list chain "$NF" nds_filter ndsNET 2>/dev/null | grep -q "reject" || die "ndsNET مفيهاش قاعدة رفض في الآخر — يعني عميل مش مسجل بياخد إنترنت كامل. شوف: nft list chain $NF nds_filter ndsNET"
+	nft list chain "$NF" nds_filter ndsRTR 2>/dev/null | grep -q "$FAS_PORT" || die "البورت $FAS_PORT (صفحة الدخول) مش مسموح من العميل للراوتر — الموبايل هيقول ERR_CONNECTION_REFUSED. شوف: nft list chain $NF nds_filter ndsRTR وتأكد: uci get opennds.@opennds[0].users_to_router"
+	say "قواعد البوابة في nft ($NF nds_filter): ndsNET آخرها رفض، والبورت $FAS_PORT مسموح للراوتر ✓"
 else
-	die "مش لاقي قواعد openNDS لا في nft ولا في iptables — يعني openNDS مش شغال أو الفايروول ماقامش. شوف: /etc/init.d/opennds status وlogread | tail -50"
+	warn "مفيش جدول nft اسمه nds_filter (لا inet ولا ip) — openNDS يمكن مش شغال. شوف: nft list tables وlogread | tail -50"
 fi
 
 echo

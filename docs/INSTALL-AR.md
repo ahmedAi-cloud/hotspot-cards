@@ -276,16 +276,22 @@ Dnsmasq reload failed!
    موجود. لو لسه ناقص، التسطيب بيقف — مش بيكمل بتحذير.
 2. **القسم 7:** بعد تشغيل openNDS، بيدور في `logread` على `Unable to configure walledgarden`
    أو `Dnsmasq reload failed`، وبيقف لو لقاهم.
-3. **القسم 7 (الفحص الحقيقي):** اللوج مش دليل. السكربت بيبص على القواعد نفسها:
-   - **11.x (nft):** `nft list set inet nds_filter walledgarden` لازم يلاقي الـ set
-     (`libopennds.sh:1634` بيعمله `nft add set`)، و`ndsNET` لازم يكون فيها قاعدة
-     `ip daddr @walledgarden ... accept` (`libopennds.sh:1685`)، **وآخر `ndsNET` رفض**
-     (`src/fw_iptables.c:517` — `add rule inet nds_filter ndsNET counter reject`).
-   - **10.x (iptables):** نفس الفكرة — `iptables -S ndsNET` لازم يكون فيه `REJECT`/`DROP`،
-     والـ walledgarden ساعتها `ipset` اسمه `walledgarden`.
-   - لو مفيش لا `inet nds_filter` ولا `ndsNET` في iptables → openNDS مش شغال أو الفايروول
-     ماقامش، والسكربت بيقف.
+3. **القسم 7 (الفحص الحقيقي):** اللوج مش دليل. السكربت بيبص على القواعد نفسها في nft:
+   - **عائلة الجدول بتختلف حسب النسخة:** 11.x بتعمل `inet nds_filter`، و10.x (اللي جوه
+     OpenWrt 25.12) بتعمل `ip nds_filter` — والسكربت بيكتشف العائلة بنفسه.
+     أسماء السلاسل واحدة في النسختين: `ndsNET` (للإنترنت) و`ndsRTR` (للراوتر).
+   - **`ndsNET` لازم يكون آخرها رفض** — `add rule ... ndsNET counter reject`
+     (`src/fw_iptables.c:517` في 11.2.0 و`:416` في 10.3.1).
+   - **`ndsRTR` لازم يكون فيها بورت صفحة الدخول** (`$FAS_PORT`) — التفصيل في 13.
+   - **set الـ walledgarden:** `nft list set <family> nds_filter walledgarden`
+     (`libopennds.sh:1634` بيعمله `nft add set`)، وقاعدة
+     `ip daddr @walledgarden ... accept` في `ndsNET` (`libopennds.sh:1685`).
+     الاتنين دول تحذير مش وقف: من غيرهم المواقع المسموحة قبل الدخول مش هتشتغل،
+     لكن صفحة الدخول نفسها على الراوتر شغالة.
+   - لو مفيش جدول `nds_filter` لا بـ `inet` ولا بـ `ip` → openNDS مش شغال، والسكربت
+     بيطبع تحذير (مش بيوقف، لأن ممكن يكون لسه بيقوم).
    - السكربت بيستنى لحد 20 ثانية إن الـ set يتعمل، لأن openNDS بيعمله بعد ما يقوم.
+   - **مفيش `iptables` ومفيش `ss` على 25.12** — كل الفحص بـ `nft`، ومفيش أي اعتماد عليهم.
 
    **من غير آخر قاعدة رفض في `ndsNET`، العميل اللي مش مسجل بيعدّي.** ده الفحص اللي
    بيمنع المشكلة اللي شوفناها من إنها تتكرر من غير ما حد ياخد باله.
@@ -295,8 +301,9 @@ Dnsmasq reload failed!
 ```sh
 dnsmasq --version | grep -o nftset            # لازم يطبع nftset
 apk info -e dnsmasq-full && echo ok           # أو: opkg list-installed | grep dnsmasq-full
-nft list set inet nds_filter walledgarden     # الـ set بتاع البوابة
-nft list chain inet nds_filter ndsNET         # لازم: @walledgarden accept، وآخر سطر reject
+nft list tables | grep nds_filter             # ip nds_filter على 10.x، inet nds_filter على 11.x
+nft list set ip nds_filter walledgarden       # الـ set بتاع البوابة (أو inet حسب النسخة)
+nft list chain ip nds_filter ndsNET           # لازم: @walledgarden accept، وآخر سطر reject
 logread | grep -iE "walledgarden|Dnsmasq reload"   # مفيش ولا سطر فشل
 ```
 
@@ -336,8 +343,8 @@ if (fas_port != 0 && fas_port != gw_port && strcmp(fas_remoteip, gw_ip) == 0 && 
 
 ```sh
 uci get opennds.@opennds[0].users_to_router          # لازم 8080 و2080
-nft list chain inet nds_filter ndsRTR | grep 2080    # لازم: tcp dport 2080 counter accept
-ss -ltnp | grep 2080                                 # لازم hotspotd سامع على 0.0.0.0:2080
+nft list chain ip nds_filter ndsRTR | grep 2080      # لازم: tcp dport 2080 counter accept
+netstat -ltnp | grep 2080                            # لازم hotspotd سامع على :::2080 (مفيش ss على 25.12)
 ```
 
 الفحص ده بقى جزء من القسم 7 في `install.sh`: لو `ndsRTR` مفيهاش البورت، التسطيب بيقف

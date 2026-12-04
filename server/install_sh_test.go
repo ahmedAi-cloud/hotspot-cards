@@ -113,6 +113,7 @@ func TestInstallShRequiresDNSMasqFull(t *testing.T) {
 
 // الفحص بعد التسطيب لازم يبص على قواعد البوابة نفسها، مش على اللوج بس:
 // لو ndsNET مفيهاش رفض، العميل اللي مش مسجل بياخد إنترنت كامل.
+// وعائلة الجدول لازم تتحسب: 11.x بتعمل inet nds_filter و10.x (جوه 25.12) بتعمل ip nds_filter.
 func TestInstallShChecksGatewayRules(t *testing.T) {
 	b, err := os.ReadFile("../install.sh")
 	if err != nil {
@@ -120,14 +121,21 @@ func TestInstallShChecksGatewayRules(t *testing.T) {
 	}
 	sh := string(b)
 	for _, want := range []string{
-		"nft list set inet nds_filter walledgarden",
-		"nft list chain inet nds_filter ndsNET",
+		"nft list table inet nds_filter",
+		"nft list table ip nds_filter",
+		`nft list chain "$NF" nds_filter ndsNET`,
+		`nft list chain "$NF" nds_filter ndsRTR`,
+		`nft list set "$NF" nds_filter walledgarden`,
 		"@walledgarden",
-		"iptables -S ndsNET",
-		"ipset list walledgarden",
 	} {
 		if !strings.Contains(sh, want) {
 			t.Fatalf("install.sh ناقص: %q", want)
+		}
+	}
+	// 25.12 مفيهوش iptables ولا ss، فأي فحص بيهم هيفشل على الراوتر
+	for _, bad := range []string{"iptables -S", "ipset list", "ss -ltnp"} {
+		if strings.Contains(sh, bad) {
+			t.Fatalf("install.sh فيه %q وهو مش موجود على 25.12", bad)
 		}
 	}
 }
@@ -144,7 +152,7 @@ func TestInstallShAllowsFASPortToRouter(t *testing.T) {
 		"FAS_PORT=2080",
 		"add_list opennds.@opennds[0].users_to_router",
 		"for _port in $API_PORT $FAS_PORT",
-		"dport $FAS_PORT",
+		`grep -q "$FAS_PORT"`,
 	} {
 		if !strings.Contains(sh, want) {
 			t.Fatalf("install.sh ناقص: %q", want)

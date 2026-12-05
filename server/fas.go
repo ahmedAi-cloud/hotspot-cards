@@ -196,12 +196,69 @@ func remoteHost(addr string) string {
 
 // ---------- الصفحات ----------
 
+// noStore: صفحات البوابة فيها الكود والـblob بتاع الجهاز، فممنوع تتخزن في كاش
+// المتصفح ولا في أي بروكسي في النص.
+func noStore(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		hd := w.Header()
+		hd.Set("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+		hd.Set("Pragma", "no-cache")
+		hd.Set("Expires", "0")
+		h(w, r)
+	}
+}
+
 func (s *Server) routesFAS(m *http.ServeMux) {
-	m.HandleFunc("GET /{$}", s.handleFASGet)
-	m.HandleFunc("GET /fas", s.handleFASGet)
-	m.HandleFunc("POST /login", s.handleFASLogin)
-	m.HandleFunc("GET /status", s.handleFASStatus)
-	m.HandleFunc("GET /prices", s.handleFASPrices)
+	m.HandleFunc("GET /{$}", noStore(s.handleFASGet))
+	m.HandleFunc("GET /fas", noStore(s.handleFASGet))
+	m.HandleFunc("POST /login", noStore(s.handleFASLogin))
+	m.HandleFunc("GET /status", noStore(s.handleFASStatus))
+	m.HandleFunc("GET /prices", noStore(s.handleFASPrices))
+}
+
+// حد بسيط لصفحة الدخول لكل IP: كل GET بيعمل تذكرة، وفلود بيرمي تذاكر عملاء
+// تانيين بره الخريطة (سقفها 5000). 30 طلب في الدقيقة لكل IP كفاية لجهاز
+// حقيقي (iOS/Android بيعيدوا المحاولة كام مرة) وبيقطع الفلود.
+const (
+	fasLimitMax    = 30
+	fasLimitWindow = 60 // ثانية
+)
+
+// fasRateLimited: بيعدّ الطلبات ويقول هل نتخطى الحد. الـloopback دايمًا مسموح
+// (هو الراوتر نفسه).
+func (s *Server) fasRateLimited(ip string) bool {
+	if ip == "" {
+		return false
+	}
+	if pip := net.ParseIP(ip); pip != nil && pip.IsLoopback() {
+		return false
+	}
+	now := time.Now().Unix()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.fasHits == nil {
+		s.fasHits = map[string][]int64{}
+	}
+	keep := s.fasHits[ip][:0]
+	for _, t := range s.fasHits[ip] {
+		if now-t < fasLimitWindow {
+			keep = append(keep, t)
+		}
+	}
+	if len(keep) >= fasLimitMax {
+		s.fasHits[ip] = keep
+		return true
+	}
+	s.fasHits[ip] = append(keep, now)
+	// الخريطة ماتكبرش: بنشيل الـIPs اللي خلص شباكها
+	if len(s.fasHits) > 512 {
+		for k, v := range s.fasHits {
+			if len(v) == 0 || now-v[len(v)-1] >= fasLimitWindow {
+				delete(s.fasHits, k)
+			}
+		}
+	}
+	return false
 }
 
 const fasHead = `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
@@ -226,6 +283,13 @@ button:active{background:#08507f}
 func pageEnd() string { return `</div></body></html>` }
 
 func (s *Server) handleFASGet(w http.ResponseWriter, r *http.Request) {
+	if s.fasRateLimited(remoteHost(r.RemoteAddr)) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.WriteHeader(http.StatusTooManyRequests)
+		fmt.Fprintf(w, fasHead+"<h1>%s</h1><div class=\"err\">طلبات كتير على الصفحة. استنى دقيقة وجرب تاني.</div>"+pageEnd(),
+			html.EscapeString(s.store.Settings().NetName))
+		return
+	}
 	st := s.store.Settings()
 	info := parseFAS(r.URL.Query().Get("fas"))
 	if info.ClientMAC == "" {

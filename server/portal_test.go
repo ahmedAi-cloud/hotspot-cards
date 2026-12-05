@@ -203,3 +203,88 @@ func TestFASNoPrefillWithoutQR(t *testing.T) {
 		t.Fatal("سكربت الـQR ظهر من غير QR")
 	}
 }
+
+// ---------- P3 من مراجعة v1.0.20 ----------
+
+// صفحات البوابة فيها الكود والـblob: ممنوع أي كاش.
+func TestFASNoStoreHeaders(t *testing.T) {
+	s := testServer(t)
+	blob := fasBlob("AA:BB:CC:00:00:31", "10.0.0.31", "hidC", "http://x/")
+	req := httptest.NewRequest("GET", "/fas?fas="+url.QueryEscape(blob), nil)
+	req.RemoteAddr = "10.0.0.31:5555"
+	rec := httptest.NewRecorder()
+	noStore(s.handleFASGet)(rec, req)
+	cc := rec.Header().Get("Cache-Control")
+	if !strings.Contains(cc, "no-store") {
+		t.Fatalf("Cache-Control = %q، المفروض no-store", cc)
+	}
+	if rec.Header().Get("Pragma") != "no-cache" {
+		t.Fatalf("Pragma = %q", rec.Header().Get("Pragma"))
+	}
+}
+
+// الفلود على /fas: بعد 30 طلب من نفس الـIP بياخد 429، وكل طلب كان بيعمل تذكرة.
+func TestFASRateLimitPerIP(t *testing.T) {
+	s := testServer(t)
+	blob := fasBlob("AA:BB:CC:00:00:32", "10.0.0.32", "hidD", "http://x/")
+	h := noStore(s.handleFASGet)
+	code := 0
+	for i := 0; i < fasLimitMax+3; i++ {
+		req := httptest.NewRequest("GET", "/fas?fas="+url.QueryEscape(blob), nil)
+		req.RemoteAddr = "10.0.0.32:5555"
+		rec := httptest.NewRecorder()
+		h(rec, req)
+		code = rec.Code
+		if i < fasLimitMax && rec.Code != 200 {
+			t.Fatalf("طلب %d = %d قبل الحد", i, rec.Code)
+		}
+	}
+	if code != 429 {
+		t.Fatalf("بعد الحد = %d، المفروض 429", code)
+	}
+	// IP تاني مايتأثرش
+	req := httptest.NewRequest("GET", "/fas?fas="+url.QueryEscape(blob), nil)
+	req.RemoteAddr = "10.0.0.33:5555"
+	rec := httptest.NewRecorder()
+	h(rec, req)
+	if rec.Code != 200 {
+		t.Fatalf("IP تاني = %d، المفروض 200", rec.Code)
+	}
+	// والراوتر نفسه (loopback) ممنوع يتحد
+	for i := 0; i < fasLimitMax+5; i++ {
+		req := httptest.NewRequest("GET", "/fas?fas="+url.QueryEscape(blob), nil)
+		req.RemoteAddr = "127.0.0.1:5555"
+		rec := httptest.NewRecorder()
+		h(rec, req)
+		if rec.Code != 200 {
+			t.Fatalf("loopback طلب %d = %d", i, rec.Code)
+		}
+	}
+}
+
+// الـQR: الكود بيتملا في الخانة، والعنوان بيتساب زي ما هو (قرار: مسح الـquery
+// كان بيخلي refresh قبل الدخول يرجّع صفحة ميتة).
+func TestQRPrefillKeepsURL(t *testing.T) {
+	s := testServer(t)
+	blob := fasBlob("AA:BB:CC:00:00:34", "10.0.0.34", "hidE", "http://192.168.1.1/c/12345678")
+	req := httptest.NewRequest("GET", "/fas?fas="+url.QueryEscape(blob), nil)
+	req.RemoteAddr = "10.0.0.34:5555"
+	rec := httptest.NewRecorder()
+	s.handleFASGet(rec, req)
+	page := rec.Body.String()
+	if !strings.Contains(page, `value="12345678"`) {
+		t.Fatalf("الكود مش متملي:\n%s", page[:min(len(page), 900)])
+	}
+	if strings.Contains(page, "replaceState") {
+		t.Fatal("الصفحة بتمسح العنوان — القرار إننا مانعملهاش")
+	}
+	// من غير QR: مفيش قيمة ومفيش سكربت (السلوك الافتراضي زي ما هو)
+	blob2 := fasBlob("AA:BB:CC:00:00:35", "10.0.0.35", "hidF", "http://example.com/x")
+	req2 := httptest.NewRequest("GET", "/fas?fas="+url.QueryEscape(blob2), nil)
+	req2.RemoteAddr = "10.0.0.35:5555"
+	rec2 := httptest.NewRecorder()
+	s.handleFASGet(rec2, req2)
+	if strings.Contains(rec2.Body.String(), "querySelectorAll") {
+		t.Fatal("سكربت الـQR ظهر من غير QR")
+	}
+}

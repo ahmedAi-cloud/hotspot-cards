@@ -21,6 +21,7 @@ type Server struct {
 	ndsErr    string
 	attempts  map[string][]int64
 	authFails map[string][]int64
+	fasHits   map[string][]int64 // حد صفحة الدخول لكل IP
 
 	neigh func(string) (string, error)
 

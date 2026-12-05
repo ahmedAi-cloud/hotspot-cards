@@ -198,6 +198,10 @@ func qrCodeFromURL(raw string) string {
 
 // prefillInput: بيملا خانة الكود بالكود اللي في الـQR. للتصميم المخصص بنعملها
 // بسكربت صغير، عشان تشتغل مع أي تصميم فيه input[name=code].
+// ملاحظة: جرّبنا نمسح الـquery من شريط العنوان بـhistory.replaceState وارتجعنا عنه:
+// بعد المسح، refresh قبل الدخول بيرجّع صفحة «افتح الصفحة من الشبكة» (الـblob مابقاش
+// في العنوان)، وده أسوأ من إن الكود يفضل في الـhistory — والكود مطبوع على الكارت
+// أصلًا وموثّق في INSTALL-AR.
 func prefillInput(page, code string) string {
 	if code == "" {
 		return page

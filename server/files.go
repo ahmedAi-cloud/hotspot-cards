@@ -367,7 +367,7 @@ const maxPortalTpl = 200 << 10
 
 var portalVars = []string{
 	"net", "error", "ip", "mac", "tid", "raw", "note", "phone",
-	"code", "profile", "usage", "msg", "extra", "rows", "back",
+	"code", "profile", "usage", "msg", "extra", "rows", "back", "wa",
 }
 
 func (s *Server) handlePortalGet(w http.ResponseWriter, r *http.Request) {

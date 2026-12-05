@@ -122,6 +122,45 @@ func TestPortalStatusRoute(t *testing.T) {
 	}
 }
 
+// زيارة يدوية لعنوان /status من غير أي fas= في الرابط (يعني مفيش تحويل من
+// openNDS): لازم يلاقي الجهاز بس عن طريق جدول الجيران (IP الطلب الحقيقي نفسه)
+// ويعرض حالة الكارت على طول — العنوان ده المفروض يبقى سهل يتحفظ ويتكتب في أي وقت.
+func TestPortalStatusWithoutBlob(t *testing.T) {
+	srv, _, _, code := portalFixture(t)
+	const mac = "AA:BB:CC:DD:EE:50"
+	const ip = "10.0.0.50"
+	srv.neigh = func(q string) (string, error) {
+		if q == ip {
+			return mac, nil
+		}
+		return "", nil
+	}
+	if _, err := srv.store.LoginCard(code, mac, ip, time.Now().Unix()); err != nil {
+		t.Fatalf("login: %v", err)
+	}
+	mux := http.NewServeMux()
+	srv.routesFAS(mux)
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest("GET", "/status", nil)
+	req.RemoteAddr = ip + ":5555"
+	mux.ServeHTTP(rec, req)
+	body := rec.Body.String()
+	if !strings.Contains(body, "حالة الاشتراك") || !strings.Contains(body, code) {
+		t.Fatalf("العنوان من غير blob لازم يعرض حالة الكارت: %s", body[:min(len(body), 400)])
+	}
+
+	// جهاز تاني (مش في جدول الجيران بالـmac ده): يرجع صفحة الدخول من غير أي بيانات كارت
+	rec2 := httptest.NewRecorder()
+	req2 := httptest.NewRequest("GET", "/status", nil)
+	req2.RemoteAddr = "10.0.0.51:5555"
+	mux.ServeHTTP(rec2, req2)
+	body2 := rec2.Body.String()
+	if strings.Contains(body2, code) || !strings.Contains(body2, `name="code"`) {
+		t.Fatalf("جهاز غير متصل لازم يشوف صفحة الدخول بس: %s", body2[:min(len(body2), 400)])
+	}
+}
+
 func doGET(t *testing.T, mux *http.ServeMux, path string) string {
 	t.Helper()
 	rec := httptest.NewRecorder()

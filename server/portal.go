@@ -19,56 +19,143 @@ import (
 
 const portalCSS = `<style>
 *{box-sizing:border-box}
-body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;
- background:radial-gradient(120% 90% at 50% 0%,#1d2229 0%,#0d1013 60%,#08090b 100%);
- color:#e8edf2;min-height:100vh;display:flex;flex-direction:column;align-items:center;padding:0 14px 26px}
-.top{width:100%;max-width:460px;background:linear-gradient(180deg,#c62828,#9e1b1b);border-radius:0 0 16px 16px;
- padding:16px 18px;text-align:center;box-shadow:0 8px 24px rgba(198,40,40,.28)}
-.top h1{margin:0;font-size:19px;color:#fff;letter-spacing:.3px}
-.top p{margin:6px 0 0;font-size:12.5px;color:#ffdede}
-.wrap{width:100%;max-width:460px;margin-top:16px}
-.panel{background:#151a1f;border:1px solid #262d35;border-radius:16px;padding:18px 16px;
- box-shadow:0 14px 34px rgba(0,0,0,.45)}
-h2{font-size:15px;margin:0 0 12px;color:#fff;font-weight:700}
-label{display:block;font-size:12.5px;color:#9fb0c0;margin:0 0 8px}
-.codeinput{width:100%;padding:16px 12px;font-size:24px;letter-spacing:6px;text-align:center;
- background:#0b0e11;color:#fff;border:2px solid #2c343d;border-radius:12px;
- font-family:ui-monospace,Menlo,Consolas,monospace}
-.codeinput:focus{outline:none;border-color:#e53935;box-shadow:0 0 0 3px rgba(229,57,53,.18)}
-button{width:100%;margin-top:14px;padding:14px;font-size:15.5px;font-weight:700;color:#fff;
- background:linear-gradient(180deg,#e53935,#c62828);border:0;border-radius:12px}
-button:active{background:#9e1b1b}
-button.ghost{background:#1d242b;color:#cfdae5;border:1px solid #2c343d;font-weight:600}
-.err{background:#3a1414;color:#ffb4ab;border:1px solid #6d2020;border-radius:10px;padding:10px 12px;font-size:13px;margin-bottom:12px}
-.ok{background:#12301f;color:#8ff0b5;border:1px solid #1e5c39;border-radius:10px;padding:10px 12px;font-size:13px;margin-bottom:12px}
-.note{font-size:12.5px;color:#93a4b4;margin-top:12px;line-height:1.8}
+html{background:#090a10}
+body{margin:0;min-height:100vh;padding:22px 14px 28px;color:#f7f7fb;font-family:Tahoma,Arial,sans-serif;
+ background:#090a10;background:radial-gradient(ellipse at 50% -8%,rgba(255,38,61,.30),transparent 48%),
+ radial-gradient(ellipse at 100% 100%,rgba(145,0,35,.22),transparent 40%),
+ linear-gradient(160deg,#090a10,#11131d 55%,#07080d);display:flex;flex-direction:column;align-items:center}
+.wrap{width:100%;max-width:440px}
+.hero{text-align:center;margin-bottom:18px}
+.signal{position:relative;width:100px;height:100px;margin:0 auto 4px}
+.ring{position:absolute;inset:0;border-radius:50%;border:1px solid rgba(255,64,87,.28)}
+.ring.r2{inset:12px;border-color:rgba(255,64,87,.42)}
+.pulse{position:absolute;top:24px;left:24px;width:52px;height:52px;border-radius:50%;
+ border:2px solid rgba(255,64,87,.7);animation:pulse 2.4s ease-out infinite}
+.wifi-mark{position:absolute;top:24px;left:24px;width:52px;height:52px;border-radius:50%;
+ background:linear-gradient(145deg,#ff344b,#9e001f);box-shadow:0 0 30px rgba(255,38,61,.5),inset 0 1px 0 rgba(255,255,255,.3)}
+.wifi-mark svg{display:block;width:28px;height:28px;margin:12px auto;fill:none;stroke:#fff;stroke-width:2.8;stroke-linecap:round}
+@keyframes pulse{0%{transform:scale(1);opacity:.9}100%{transform:scale(1.8);opacity:0}}
+@media(prefers-reduced-motion:reduce){.pulse{animation:none;display:none}}
+.brand{font-size:22px;font-weight:900;letter-spacing:1.5px;direction:ltr;color:#fff}
+h1{margin:8px 0 2px;font-size:17px;color:#e6e7ee;line-height:1.5}
+h1 b{color:#ff4057}
+.panel{position:relative;padding:20px 16px 16px;border:1px solid rgba(255,255,255,.1);border-radius:20px;
+ background:#14151f;background:linear-gradient(160deg,rgba(255,255,255,.075),rgba(255,255,255,.02));
+ box-shadow:0 20px 50px rgba(0,0,0,.45)}
+.panel:before{content:"";position:absolute;top:-1px;left:22%;right:22%;height:2px;
+ background:linear-gradient(90deg,transparent,#ff263d,transparent)}
+h2{font-size:14.5px;margin:0 0 10px;color:#fff;font-weight:700;text-align:center}
+label{display:block;margin:0 0 10px;text-align:center;color:#e6e7ee;font-size:14px;font-weight:bold}
+.pw{position:relative;direction:ltr}
+.codeinput{display:block;width:100%;height:58px;padding:0 44px;border-radius:14px;
+ border:1px solid rgba(255,255,255,.16);outline:none;color:#fff;background:rgba(5,6,12,.7);
+ font-family:Consolas,Menlo,monospace;font-size:21px;font-weight:bold;letter-spacing:3px;
+ text-align:center;direction:ltr;-webkit-appearance:none;appearance:none}
+.codeinput::placeholder{color:#767b8b;font-family:Tahoma,Arial,sans-serif;font-size:14px;font-weight:normal;letter-spacing:0}
+.codeinput:focus{border-color:#ff263d;box-shadow:0 0 0 4px rgba(255,38,61,.16)}
+.eye{position:absolute;right:4px;top:11px;width:36px;height:36px;padding:7px;border:0;background:none;color:#8b90a0;cursor:pointer}
+.eye.on{color:#ff5266}
+.eye svg{display:block;width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.btn,.back{display:block;width:100%;min-height:52px;margin-top:12px;padding:0 12px;border:0;border-radius:14px;
+ color:#fff;font:inherit;font-size:16.5px;font-weight:bold;line-height:52px;text-align:center;
+ text-decoration:none;cursor:pointer;-webkit-appearance:none;appearance:none}
+.btn{background:linear-gradient(100deg,#ff334b,#bd0028 75%,#8e001e);box-shadow:0 10px 24px rgba(255,20,55,.3)}
+.btn:active{transform:scale(.98)}
+.btn.busy{opacity:.7;cursor:wait}
+.back{min-height:46px;line-height:44px;font-size:14.5px;border:1px solid rgba(255,90,110,.5);background:rgba(255,38,61,.1)}
+.note{text-align:center;color:#b9aeb3;font-size:12px;line-height:1.8;margin:12px 4px 0}
+.note:empty{display:none}
+.err,.ok{margin:0 0 14px;padding:10px 12px;border-radius:12px;text-align:center;font-size:13.5px}
+.err{color:#ffb3bc;background:rgba(255,38,61,.12);border:1px solid rgba(255,90,110,.4)}
+.ok{color:#9af0b8;background:rgba(40,200,110,.1);border:1px solid rgba(60,210,120,.4)}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:4px}
-.box{background:#0e1216;border:1px solid #232a32;border-radius:12px;padding:12px}
-.box span{display:block;font-size:11.5px;color:#8c9dac;margin-bottom:6px}
+.box{background:rgba(5,6,12,.55);border:1px solid rgba(255,255,255,.08);border-radius:14px;padding:12px}
+.box span{display:block;font-size:11px;color:#9a9fb0;margin-bottom:6px}
 .box b{font-size:16px;color:#fff;font-weight:700}
-.bar{height:12px;background:#0b0e11;border:1px solid #232a32;border-radius:999px;overflow:hidden;margin-top:14px}
-.bar i{display:block;height:100%;background:linear-gradient(90deg,#e53935,#ff7043);width:0}
-.barline{display:flex;justify-content:space-between;font-size:11.5px;color:#8c9dac;margin-top:8px}
+.bar{height:11px;background:rgba(5,6,12,.7);border:1px solid rgba(255,255,255,.1);border-radius:999px;overflow:hidden;margin-top:14px}
+.bar i{display:block;height:100%;background:linear-gradient(90deg,#ff334b,#ff7a45);width:0}
+.barline{display:flex;justify-content:space-between;font-size:11px;color:#9a9fb0;margin-top:8px}
 table{width:100%;border-collapse:collapse;font-size:13px}
-th,td{padding:10px 4px;text-align:right;border-bottom:1px solid #232a32;white-space:nowrap;font-size:12.5px}
-th{color:#8c9dac;font-weight:600;font-size:11.5px}
-td{color:#e8edf2}
+th,td{padding:10px 4px;text-align:center;border-bottom:1px solid rgba(255,255,255,.08);white-space:nowrap;font-size:12.5px}
+th{color:#9a9fb0;font-weight:600;font-size:11px}
+td{color:#f0f0f5}
 tr:last-child td{border-bottom:0}
-.meta{display:flex;justify-content:space-between;font-size:11px;color:#66757f;margin-top:14px;direction:ltr}
+.wa{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:52px;margin-top:14px;
+ border-radius:14px;background:linear-gradient(100deg,#2bd766,#179c46);color:#fff;font-weight:bold;
+ font-size:15px;text-decoration:none}
+.meta{display:flex;flex-wrap:wrap;justify-content:space-between;direction:ltr;margin-top:14px;color:#5f6575;font-size:10.5px;font-family:Consolas,Menlo,monospace}
 </style>`
+
+// loginScript: زرار إظهار/إخفاء الكود، ومنع إرسال الكود مرتين لو المستخدم
+// دبّس «اتصل» أكتر من مرة. من غير JS النموذج لسه شغال عادي (progressive enhancement).
+const loginScript = `<script>(function(){
+var i=document.getElementById('code'),e=document.getElementById('eyeBtn'),
+f=document.getElementById('loginForm'),b=document.getElementById('goBtn'),
+label=b?b.innerHTML:'',sent=false;
+if(e){e.onclick=function(){
+var hide=i.style.webkitTextSecurity!=='disc';
+i.style.webkitTextSecurity=i.style.textSecurity=hide?'disc':'none';
+e.className=hide?'eye on':'eye';
+};}
+if(f){f.onsubmit=function(){
+if(sent)return false;
+sent=true;if(b){b.className='btn busy';b.innerHTML='جاري الاتصال...';}
+};}
+window.onpageshow=function(){sent=false;if(b){b.className='btn';b.innerHTML=label;}};
+})();</script>`
+
+const wifiMarkSVG = `<svg viewBox="0 0 32 32"><path d="M3 11.5a20 20 0 0 1 26 0M7.5 16.5a13 13 0 0 1 17 0M12 21.5a6 6 0 0 1 8 0"/><path d="M16 26.5h.01"/></svg>`
 
 func portalHead(title string) string {
 	return `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">` +
 		`<meta name="viewport" content="width=device-width, initial-scale=1">` +
+		`<meta name="theme-color" content="#090a10">` +
 		`<title>` + html.EscapeString(title) + `</title>` + portalCSS + `</head><body>`
 }
 
+// portalTop: الهوية البصرية فوق كل صفحة (أيقونة واي فاي نابضة + اسم الشبكة + عنوان الصفحة)،
+// وبيفتح <div class="wrap"> اللي بيتقفل في portalFoot.
 func portalTop(net, sub string) string {
-	return fmt.Sprintf(`<div class="top"><h1>%s</h1><p>%s</p></div><div class="wrap">`,
-		html.EscapeString(net), html.EscapeString(sub))
+	return fmt.Sprintf(`<div class="hero"><div class="signal" aria-hidden="true">`+
+		`<span class="ring"></span><span class="ring r2"></span><span class="pulse"></span>`+
+		`<div class="wifi-mark">%s</div></div><div class="brand">%s</div><h1>%s</h1></div><div class="wrap">`,
+		wifiMarkSVG, html.EscapeString(net), html.EscapeString(sub))
 }
 
 func portalFoot() string { return `</div></body></html>` }
+
+// waDigits: رقم الواتساب بصيغة wa.me (أرقام بس، وكود مصر 20 قبل الرقم المحلي
+// لو بادئ بصفر). لو الإعداد فاضي أو مفيهوش أرقام بيرجع فاضي (مفيش زرار).
+func waDigits(phone string) string {
+	var b strings.Builder
+	for _, r := range phone {
+		if r >= '0' && r <= '9' {
+			b.WriteByte(byte(r))
+		}
+	}
+	d := b.String()
+	if d == "" {
+		return ""
+	}
+	if strings.HasPrefix(d, "0") {
+		d = "20" + d[1:]
+	} else if !strings.HasPrefix(d, "20") {
+		d = "20" + d
+	}
+	return d
+}
+
+// waButton: زرار واتساب بالرقم المحفوظ في إعدادات الشبكة. بيستخدم في صفحة
+// الأسعار عشان اللي عايز باقة غير الموجودة يكلم صاحب الشبكة على طول.
+func waButton(phone, label string) string {
+	digits := waDigits(phone)
+	if digits == "" {
+		return ""
+	}
+	return fmt.Sprintf(`<a class="wa" href="https://wa.me/%s" target="_blank" rel="noopener">`+
+		`<svg viewBox="0 0 32 32" width="20" height="20" fill="#fff"><path d="M16 3C9 3 3 9 3 16c0 2.5.7 4.8 1.9 6.8L3 29l6.4-1.8A13 13 0 0 0 16 29c7 0 13-6 13-13S23 3 16 3z"/></svg>%s</a>`,
+		digits, html.EscapeString(label))
+}
 
 // fillTemplate: استبدال علامات {{name}} بالقيم. العلامات الغلط بتتشال زي ما هي
 // عشان التصميم المخصص ما يبوظش.
@@ -240,13 +327,16 @@ func (s *Server) portalLogin(st Settings, info fasInfo, tid, errMsg string) stri
 	b.WriteString(portalTop(st.NetName, "اتصل بالإنترنت بكارت الشحن"))
 	b.WriteString(`<div class="panel">`)
 	b.WriteString(vars["error"])
-	b.WriteString(`<form method="post" action="/login" autocomplete="off">`)
+	b.WriteString(`<form id="loginForm" method="post" action="/login" autocomplete="off">`)
 	fmt.Fprintf(&b, `<input type="hidden" name="fas" value="%s"><input type="hidden" name="t" value="%s">`,
 		vars["raw"], vars["tid"])
-	b.WriteString(`<label>كود الكارت</label>
-<input type="text" name="code" class="codeinput" dir="ltr" inputmode="numeric" autocapitalize="characters" autocomplete="off" spellcheck="false" autofocus placeholder="0000 0000" maxlength="20"` + codeVal + `>
-<button type="submit">اتصل</button>
-<button type="button" class="ghost" onclick="location.href='/prices'">الأسعار</button>
+	b.WriteString(`<label for="code">كود الكارت</label>
+<div class="pw">
+<input id="code" type="text" name="code" class="codeinput" dir="ltr" inputmode="numeric" autocapitalize="characters" autocomplete="off" spellcheck="false" autofocus placeholder="0000 0000" maxlength="20"` + codeVal + `>
+<button type="button" class="eye" id="eyeBtn" aria-label="إظهار أو إخفاء الكود"><svg viewBox="0 0 24 24"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg></button>
+</div>
+<button class="btn" id="goBtn" type="submit">اتصل</button>
+<button type="button" class="back" onclick="location.href='/prices'">الأسعار</button>
 </form>`)
 	if st.Note != "" {
 		fmt.Fprintf(&b, `<div class="note">%s</div>`, vars["note"])
@@ -254,6 +344,7 @@ func (s *Server) portalLogin(st Settings, info fasInfo, tid, errMsg string) stri
 	if st.Phone != "" {
 		fmt.Fprintf(&b, `<div class="note">للاشتراك أو الاستفسار: %s</div>`, vars["phone"])
 	}
+	b.WriteString(loginScript)
 	b.WriteString(`</div>`)
 	fmt.Fprintf(&b, `<div class="meta"><span>%s</span><span>%s</span></div>`, vars["ip"], vars["mac"])
 	b.WriteString(portalFoot())
@@ -299,7 +390,7 @@ func (s *Server) portalStatus(st Settings, info fasInfo, sess *Session, c *Card,
 		vars["code"], vars["profile"], mbps(p.DownKbps), mbps(p.UpKbps))
 	b.WriteString(usage)
 	b.WriteString(extra)
-	b.WriteString(`<button class="ghost" type="button" onclick="location.href='/prices'">الأسعار</button>`)
+	b.WriteString(`<button class="back" type="button" onclick="location.href='/prices'">الأسعار</button>`)
 	if st.Phone != "" {
 		fmt.Fprintf(&b, `<div class="note">للاشتراك أو الاستفسار: %s</div>`, vars["phone"])
 	}
@@ -335,6 +426,7 @@ func (s *Server) portalPrices(st Settings) string {
 		"rows":  rows.String(),
 		"phone": html.EscapeString(st.Phone),
 		"back":  "/fas",
+		"wa":    waButton(st.Phone, "عايز باقة حسب طلبك؟ كلّمنا"),
 	}
 	if tpl := strings.TrimSpace(st.PortalPrices); tpl != "" {
 		return fillTemplate(tpl, vars)
@@ -346,7 +438,8 @@ func (s *Server) portalPrices(st Settings) string {
 <tr><th>الباقة</th><th>السرعة</th><th>البيانات</th><th>المدة</th><th>السعر</th></tr>`)
 	b.WriteString(rows.String())
 	b.WriteString(`</table>`)
-	b.WriteString(`<button class="ghost" type="button" onclick="location.href='/fas'">رجوع للدخول</button>`)
+	b.WriteString(`<button class="back" type="button" onclick="location.href='/fas'">رجوع للدخول</button>`)
+	b.WriteString(vars["wa"])
 	if st.Phone != "" {
 		fmt.Fprintf(&b, `<div class="note">للاشتراك أو الاستفسار: %s</div>`, vars["phone"])
 	}
@@ -374,6 +467,18 @@ func (s *Server) statusPage(w http.ResponseWriter, st Settings, info fasInfo, se
 func (s *Server) handleFASStatus(w http.ResponseWriter, r *http.Request) {
 	st := s.store.Settings()
 	info := parseFAS(r.URL.Query().Get("fas"))
+	// زيارة يدوية للعنوان (مفيش blob جاي من تحويل openNDS): بنجيب الـMAC من
+	// جدول جيران الراوتر بناءً على IP الطلب الحقيقي نفسه (مش من أي حاجة العميل
+	// بعتها)، عشان "اتابع استهلاكي" يشتغل من غير ما تحتاج تدخل من صفحة الدخول
+	// تاني كل مرة — العنوان /status بس كفاية.
+	if info.ClientMAC == "" && s.neigh != nil {
+		if ip := remoteHost(r.RemoteAddr); ip != "" {
+			if mac, err := s.neigh(ip); err == nil && mac != "" {
+				info.ClientIP = ip
+				info.ClientMAC = mac
+			}
+		}
+	}
 	if info.ClientMAC != "" {
 		if err := s.checkNeighbor(info); err != nil {
 			log.Printf("صفحة حالة مرفوضة (%s / %s): %v", info.ClientIP, info.ClientMAC, err)

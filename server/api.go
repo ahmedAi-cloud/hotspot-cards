@@ -27,6 +27,8 @@ type Server struct {
 	// قفل اللوحة على جهاز واحد (اختياري، الافتراضي مقفول = مفيش قفل)
 	adminMAC   string
 	adminNeigh func(string) (string, error)
+	adminMu    sync.Mutex
+	adminCache map[string]adminVerdict
 
 	orphanMu  sync.Mutex
 	orphanLog map[string]int64
@@ -135,6 +137,13 @@ func normalizeMAC(m string) (string, bool) {
 // adminAllowed: لو قفل الإدارة شغال، الطلب لازم يجي من MAC الأدمن (من جدول الجيران
 // بالـIP) أو من 127.0.0.1. أي فشل في القراءة = رفض (مش سماح). ده بيمنع عميل هوت سبوت
 // من استخدام توكن اتلقط؛ الـMAC نفسه ممكن يتزوّر، فالقفل طبقة زيادة مش بديل عن HTTPS.
+type adminVerdict struct {
+	ok bool
+	at time.Time
+}
+
+const adminCacheTTL = 8 * time.Second
+
 func (s *Server) adminAllowed(ip string) bool {
 	if s.adminMAC == "" {
 		return true
@@ -142,6 +151,23 @@ func (s *Server) adminAllowed(ip string) bool {
 	if pip := net.ParseIP(ip); pip != nil && pip.IsLoopback() {
 		return true
 	}
+	s.adminMu.Lock()
+	if v, ok := s.adminCache[ip]; ok && time.Since(v.at) < adminCacheTTL {
+		s.adminMu.Unlock()
+		return v.ok
+	}
+	s.adminMu.Unlock()
+	res := s.adminLookup(ip)
+	s.adminMu.Lock()
+	if s.adminCache == nil || len(s.adminCache) > 256 {
+		s.adminCache = map[string]adminVerdict{}
+	}
+	s.adminCache[ip] = adminVerdict{ok: res, at: time.Now()}
+	s.adminMu.Unlock()
+	return res
+}
+
+func (s *Server) adminLookup(ip string) bool {
 	look := s.adminNeigh
 	if look == nil {
 		look = lookupNeighborMAC
@@ -160,10 +186,6 @@ func (s *Server) adminAllowed(ip string) bool {
 func (s *Server) authGuard(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ip := remoteHost(r.RemoteAddr)
-		if !s.adminAllowed(ip) {
-			writeErr(w, 403, "الجهاز ده مش جهاز الإدارة المسموح")
-			return
-		}
 		if s.authBlocked(ip) {
 			writeErr(w, 429, "محاولات كلمة سر كتير غلط — استنى 5 دقايق")
 			return
@@ -171,6 +193,11 @@ func (s *Server) authGuard(h http.HandlerFunc) http.HandlerFunc {
 		if !s.authOK(r) {
 			s.noteAuthFail(ip)
 			writeErr(w, 401, "كلمة السر غلط")
+			return
+		}
+		// التوكن الأول: عميل من غير توكن مايقدرش يخلّي الراوتر يشغّل ip neigh.
+		if !s.adminAllowed(ip) {
+			writeErr(w, 403, "الجهاز ده مش جهاز الإدارة المسموح")
 			return
 		}
 		s.clearAuthFail(ip)

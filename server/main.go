@@ -98,13 +98,14 @@ func main() {
 		srv.neigh = lookupNeighborMAC
 	}
 	if m := strings.TrimSpace(*adminMAC); m != "" {
-		nm, ok := normalizeMAC(m)
-		if !ok {
-			log.Fatalf("admin-mac غلط: %q (المطلوب AA:BB:CC:DD:EE:FF) — شغّل: sh install.sh --admin-mac off", m)
+		if nm, ok := normalizeMAC(m); !ok {
+			// قيمة غلط ماتوقّفش الخدمة (ولا البوابة): بنكمل من غير قفل ونقول في اللوج
+			log.Printf("تحذير: admin-mac غلط (%q) فالقفل مش شغال. صلّحه: sh install.sh --admin-mac AA:BB:CC:DD:EE:FF أو off", m)
+		} else {
+			srv.adminMAC = nm
+			srv.adminNeigh = lookupNeighborMAC
+			log.Printf("لوحة الإدارة بتقبل الجهاز %s بس (و127.0.0.1)", nm)
 		}
-		srv.adminMAC = nm
-		srv.adminNeigh = lookupNeighborMAC
-		log.Printf("لوحة الإدارة بتقبل الجهاز %s بس (و127.0.0.1)", nm)
 	}
 	srv.faskey, srv.fasSecure = readOpenNDSConfig(*ndsConf)
 	if srv.faskey == "" {

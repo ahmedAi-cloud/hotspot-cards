@@ -14,6 +14,7 @@ uci -q delete opennds.@opennds[0].faspath
 uci -q delete opennds.@opennds[0].fas_secure_enabled
 uci -q delete opennds.@opennds[0].faskey
 uci -q delete opennds.@opennds[0].users_to_router
+uci -q delete opennds.@opennds[0].trustedmac   # من v1.0.17: كان بيدّي إنترنت ببلاش
 uci -q delete opennds.@opennds[0].custombinauth
 # binauth نفسه منمسحوش: ده بتاع openNDS الأصلي. بنرجّعه لأصله بس لو كنا غيّرناه
 if [ -x /usr/lib/opennds/binauth_log.sh ]; then

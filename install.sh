@@ -101,16 +101,22 @@ set_conf_admin_mac() { # set_conf_admin_mac MAC|"" : بيعدّل سطر واح�
 # تنضيف أي حاجة عملها v1.0.17 (trustedmac + src_mac + شيل 8080): ده كان بيقفل اللوحة على الكل
 legacy_admin_cleanup() {
 	command -v uci >/dev/null 2>&1 || return 0
-	_o="$(cat "$ADMIN_FILE" 2>/dev/null || true)"
-	[ -n "$_o" ] || return 0
-	uci -q del_list opennds.@opennds[0].trustedmac="$_o" || true
-	uci -q delete firewall.hotspotd_admin.src_mac || true
-	uci -q del_list opennds.@opennds[0].users_to_router="allow tcp port 8080" || true
-	uci add_list opennds.@opennds[0].users_to_router="allow tcp port 8080"
-	uci commit opennds
-	uci commit firewall
+	# من غير شرط وجود admin_mac: الملف ممكن يكون اتمسح وtrustedmac لسه في uci
+	# (= جهاز بإنترنت ببلاش). النظام ده عمره ما استخدم trustedmac غير في v1.0.17.
+	_t="$(uci -q get opennds.@opennds[0].trustedmac 2>/dev/null || true)"
+	if [ -n "$_t" ]; then
+		uci -q delete opennds.@opennds[0].trustedmac || true
+		warn "شلت trustedmac من openNDS (كان بيدّي إنترنت ببلاش): $_t"
+	fi
+	if [ -n "$_t" ] || [ -f "$ADMIN_FILE" ]; then
+		uci -q delete firewall.hotspotd_admin.src_mac || true
+		uci -q del_list opennds.@opennds[0].users_to_router="allow tcp port 8080" || true
+		uci add_list opennds.@opennds[0].users_to_router="allow tcp port 8080"
+		uci commit opennds
+		uci commit firewall
+		warn "شلت إعدادات v1.0.17 القديمة. القفل بقى جوّه hotspotd."
+	fi
 	rm -f "$ADMIN_FILE"
-	warn "شلت إعدادات v1.0.17 القديمة (trustedmac وقفل الفايروول). القفل بقى جوّه hotspotd."
 }
 
 # install.sh --restore-config: رجوع سريع من غير تسطيب

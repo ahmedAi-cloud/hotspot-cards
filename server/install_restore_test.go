@@ -186,9 +186,12 @@ func TestAdminMacCommand(t *testing.T) {
 		t.Fatalf("hotspotd ما اتعملوش restart: %s", b)
 	}
 	// مفيش أي لمس لـ uci (openNDS/الفايروول) في الوضع الجديد
-	if _, err := os.Stat(ulog); err == nil {
-		b, _ := os.ReadFile(ulog)
-		t.Fatalf("--admin-mac لمس uci: %s", b)
+	if b, err := os.ReadFile(ulog); err == nil {
+		for _, l := range strings.Split(string(b), "\n") {
+			if strings.Contains(l, "set ") || strings.Contains(l, "add_list") || strings.Contains(l, "del_list") || strings.Contains(l, "commit") || strings.Contains(l, "delete") {
+				t.Fatalf("--admin-mac غيّر uci: %s", l)
+			}
+		}
 	}
 
 	// تكرار نفسه ما بيكرّرش السطر
@@ -221,7 +224,7 @@ func TestAdminMacLegacyCleanup(t *testing.T) {
 	bin := filepath.Join(root, "bin")
 	_ = os.MkdirAll(bin, 0o755)
 	ulog := filepath.Join(root, "uci.log")
-	if err := os.WriteFile(filepath.Join(bin, "uci"), []byte("#!/bin/sh\necho \"$@\" >> "+ulog+"\nexit 0\n"), 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(bin, "uci"), []byte("#!/bin/sh\necho \"$@\" >> "+ulog+"\ncase \"$*\" in *\"get opennds.@opennds[0].trustedmac\"*) echo aa:bb:cc:dd:ee:0f;; esac\nexit 0\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	c := exec.Command("sh", script, "--admin-mac", "AA:BB:CC:DD:EE:0F")
@@ -231,7 +234,7 @@ func TestAdminMacLegacyCleanup(t *testing.T) {
 	}
 	b, _ := os.ReadFile(ulog)
 	for _, want := range []string{
-		"del_list opennds.@opennds[0].trustedmac=aa:bb:cc:dd:ee:0f",
+		"delete opennds.@opennds[0].trustedmac",
 		"delete firewall.hotspotd_admin.src_mac",
 		"add_list opennds.@opennds[0].users_to_router=allow tcp port 8080",
 	} {
@@ -241,5 +244,39 @@ func TestAdminMacLegacyCleanup(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(root, "admin_mac")); err == nil {
 		t.Fatal("الملف القديم لسه موجود")
+	}
+}
+
+// الملف القديم اتمسح لكن trustedmac لسه في uci: لازم يتشال برضه.
+func TestTrustedmacCleanupWithoutFile(t *testing.T) {
+	root, script := sandboxedInstall(t)
+	if err := os.WriteFile(filepath.Join(root, "hotspotd.conf"), []byte("FASKEY=\"k\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(root, "bin")
+	_ = os.MkdirAll(bin, 0o755)
+	ulog := filepath.Join(root, "uci.log")
+	fake := "#!/bin/sh\necho \"$@\" >> " + ulog + "\ncase \"$*\" in *\"get opennds.@opennds[0].trustedmac\"*) echo aa:bb:cc:dd:ee:0f;; esac\nexit 0\n"
+	if err := os.WriteFile(filepath.Join(bin, "uci"), []byte(fake), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	c := exec.Command("sh", script, "--admin-mac", "off")
+	c.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"))
+	if o, err := c.CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, o)
+	}
+	b, _ := os.ReadFile(ulog)
+	if !strings.Contains(string(b), "delete opennds.@opennds[0].trustedmac") {
+		t.Fatalf("trustedmac ما اتشالش:\n%s", b)
+	}
+}
+
+func TestUninstallRemovesTrustedmac(t *testing.T) {
+	b, err := os.ReadFile("../uninstall.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "delete opennds.@opennds[0].trustedmac") {
+		t.Fatal("uninstall.sh مابيشيلش trustedmac")
 	}
 }

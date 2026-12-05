@@ -39,6 +39,35 @@ func TestAdminMacLock(t *testing.T) {
 	if c := adminReq(m, "10.0.0.2:5555", "غلط"); c != 401 {
 		t.Fatalf("الأدمن بتوكن غلط = %d", c)
 	}
+	// عميل من غير توكن صح: 401 ومن غير ما نشغّل ip neigh أصلًا
+	calls := 0
+	srv.adminNeigh = func(ip string) (string, error) { calls++; return neigh[ip], nil }
+	srv.adminCache = nil
+	for i := 0; i < 20; i++ {
+		if c := adminReq(m, "10.0.0.50:5555", "غلط"); c != 401 && c != 429 {
+			t.Fatalf("عميل بتوكن غلط = %d", c)
+		}
+	}
+	if calls != 0 {
+		t.Fatalf("ip neigh اتشغّل %d مرة قبل التوكن", calls)
+	}
+	// عميل بتوكن صح بيتكرر: lookup واحد بس (كاش)
+	neigh["10.0.0.8"] = "11:22:33:44:55:77"
+	for i := 0; i < 20; i++ {
+		if c := adminReq(m, "10.0.0.8:5555", "t"); c != 403 {
+			t.Fatalf("عميل بتوكن صح = %d", c)
+		}
+	}
+	if calls != 1 {
+		t.Fatalf("الكاش مش شغال: %d lookup", calls)
+	}
+	srv.adminCache = nil
+	srv.adminNeigh = func(ip string) (string, error) {
+		if v, ok := neigh[ip]; ok {
+			return v, nil
+		}
+		return "", nil
+	}
 	if c := adminReq(m, "10.0.0.9:5555", "t"); c != 403 {
 		t.Fatalf("عميل بتوكن صح = %d، المفروض 403", c)
 	}
@@ -49,6 +78,7 @@ func TestAdminMacLock(t *testing.T) {
 		t.Fatalf("127.0.0.1 = %d", c)
 	}
 	srv.adminNeigh = func(string) (string, error) { return "", errExample }
+	srv.adminCache = nil
 	if c := adminReq(m, "10.0.0.2:5555", "t"); c != 403 {
 		t.Fatalf("فشل جدول الجيران لازم يرفض، طلع %d", c)
 	}

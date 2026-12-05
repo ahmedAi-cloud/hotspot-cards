@@ -7,6 +7,8 @@ import 'package:flutter/services.dart' show rootBundle;
 import 'package:pdf/widgets.dart' as pw;
 
 import 'api.dart';
+import 'discovery.dart';
+import 'discovery_ui.dart';
 import 'files_screen.dart';
 import 'portal_screen.dart';
 import 'reports_screen.dart';
@@ -169,6 +171,65 @@ class _SetupScreenState extends State<SetupScreen> {
   String? _error;
   bool _busy = false;
 
+  /// عنوان النسخ القديمة — لو الخانة لسه عليه بنلف على الشبكة لوحدنا
+  static const _oldDefault = 'http://192.168.1.1:8080';
+  bool _finding = false;
+  String? _findMsg;
+
+  @override
+  void initState() {
+    super.initState();
+    // زي Winbox: أول ما تفتح، لو العنوان لسه الافتراضي أو فاضي، بندوّر عليه
+    // لوحدنا ونكتبه في الخانة.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final t = _base.text.trim();
+      if (t.isEmpty || t == _oldDefault) _find(silent: true);
+    });
+  }
+
+  /// البحث عن الراوتر. silent = من غير نافذة، بس يكتب العنوان في الخانة.
+  Future<void> _find({bool silent = false}) async {
+    if (_finding || _busy) return;
+    if (!silent) {
+      final base = await findRouterAddress(context,
+          port: RouterDiscovery.portFromAddress(_base.text));
+      if (!mounted || base == null) return;
+      setState(() {
+        _base.text = base;
+        _findMsg = 'لقيناه على $base — اكتب كلمة السر ودوس اتصال';
+        _error = null;
+      });
+      return;
+    }
+    setState(() {
+      _finding = true;
+      _findMsg = 'بندور على الراوتر في الشبكة...';
+    });
+    try {
+      final hits = await RouterDiscovery.scan(
+        port: RouterDiscovery.portFromAddress(_base.text),
+      );
+      if (!mounted) return;
+      if (hits.isEmpty) {
+        setState(() => _findMsg =
+            'مالقيناش الراوتر لوحده. اكتب عنوانه، أو دوس «دوّر عليه» وجرّب تاني.');
+      } else if (hits.length == 1) {
+        setState(() {
+          _base.text = hits.first.base;
+          _findMsg = 'لقيناه لوحده: ${hits.first.base} — اكتب كلمة السر ودوس اتصال';
+        });
+      } else {
+        setState(() => _findMsg =
+            'لقينا ${hits.length} أجهزة على الشبكة — دوس «دوّر عليه» واختار الراوتر.');
+      }
+    } catch (e) {
+      if (mounted) setState(() => _findMsg = 'البحث اتوقف: $e');
+    } finally {
+      if (mounted) setState(() => _finding = false);
+    }
+  }
+
   Future<void> _connect() async {
     setState(() {
       _busy = true;
@@ -218,15 +279,38 @@ class _SetupScreenState extends State<SetupScreen> {
                     const Text('مدير كروت الواي فاي',
                         style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: kDark)),
                     const SizedBox(height: 6),
-                    const Text('اكتب عنوان الجهاز وكلمة السر اللي ظهرتلك في التسطيب',
+                    const Text('عنوان الجهاز بيتلاقى لوحده زي Winbox — اكتب كلمة السر بس',
                         style: TextStyle(fontSize: 13, color: Colors.black54)),
                     const SizedBox(height: 20),
-                    TextField(
-                      controller: _base,
-                      decoration: _dec('عنوان الجهاز', hint: '192.168.1.1'),
-                      textInputAction: TextInputAction.next,
-                      autofocus: true,
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: _base,
+                            decoration: _dec('عنوان الجهاز', hint: '192.168.1.5:8080'),
+                            textInputAction: TextInputAction.next,
+                            autofocus: true,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        SizedBox(
+                          height: 48,
+                          child: OutlinedButton.icon(
+                            onPressed: (_busy || _finding) ? null : () => _find(),
+                            icon: _finding
+                                ? const SizedBox(
+                                    height: 16, width: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                                : const Icon(Icons.wifi_find, size: 18),
+                            label: const Text('دوّر عليه'),
+                          ),
+                        ),
+                      ],
                     ),
+                    if (_findMsg != null) ...[
+                      const SizedBox(height: 6),
+                      Text(_findMsg!, style: const TextStyle(fontSize: 12, color: Colors.black54)),
+                    ],
                     const SizedBox(height: 12),
                     TextField(
                       controller: _token,
@@ -366,6 +450,29 @@ class _ShellState extends State<Shell> {
     ));
   }
 
+  /// بيدوّر على الراوتر في الشبكة، ولو لقى عنوان غير اللي متظبط بينقل عليه
+  /// على طول بنفس كلمة السر — زي Winbox.
+  Future<void> _findAndSwitch() async {
+    final base = await findRouterAddress(context,
+        port: RouterDiscovery.portFromAddress(widget.config.base));
+    if (!mounted || base == null) return;
+    if (base == widget.config.base) {
+      _toast('هو ده نفس العنوان اللي متظبط — بنجرب نوصل تاني');
+      _refreshStats();
+      return;
+    }
+    final c = AppConfig(
+      base: base,
+      token: widget.config.token,
+      remember: widget.config.remember,
+    );
+    setState(() => _api = Api(base: base, token: widget.config.token));
+    await widget.onChangeConfig(c);
+    if (!mounted) return;
+    _toast('بقينا على $base');
+    _refreshStats();
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -449,6 +556,12 @@ class _ShellState extends State<Shell> {
             ]),
           ),
           const Spacer(),
+          IconButton(
+            tooltip: 'دوّر على الراوتر في الشبكة (زي Winbox)',
+            onPressed: _findAndSwitch,
+            icon: const Icon(Icons.wifi_find, color: Colors.white, size: 18),
+          ),
+          const SizedBox(width: 4),
           IconButton(
             tooltip: 'صحة الراوتر',
             onPressed: _showHealth,
@@ -1948,6 +2061,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _execDisabled = false;
   late bool _remember = widget.remember;
   bool _busy = false;
+  String? _findMsg;
+
+  Future<void> _find() async {
+    final base = await findRouterAddress(context,
+        port: RouterDiscovery.portFromAddress(_base.text));
+    if (!mounted || base == null) return;
+    setState(() {
+      _base.text = base;
+      _findMsg = 'لقيناه على $base — دوس «اختبار الاتصال»';
+    });
+  }
 
   @override
   void initState() {
@@ -2075,7 +2199,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   const Text('الاتصال بالجهاز',
                       style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: kDark)),
                   const SizedBox(height: 12),
-                  TextField(controller: _base, decoration: _dec('عنوان الجهاز')),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: TextField(controller: _base, decoration: _dec('عنوان الجهاز')),
+                      ),
+                      const SizedBox(width: 8),
+                      SizedBox(
+                        height: 48,
+                        child: OutlinedButton.icon(
+                          onPressed: _find,
+                          icon: const Icon(Icons.wifi_find, size: 18),
+                          label: const Text('دوّر عليه'),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (_findMsg != null) ...[
+                    const SizedBox(height: 6),
+                    Text(_findMsg!, style: const TextStyle(fontSize: 12, color: Colors.black54)),
+                  ],
                   const SizedBox(height: 10),
                   TextField(
                       controller: _token,

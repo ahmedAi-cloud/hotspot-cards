@@ -50,6 +50,7 @@ func main() {
 		ndsConf   = flag.String("opennds-conf", "/etc/config/opennds", "ملف إعدادات openNDS (منه بنقرأ faskey)")
 		tokenFile = flag.String("token-file", "", "ملف فيه كلمة سر البرنامج (0600) — أفضل من -token")
 		neighMode = flag.String("neigh", "on", "التحقق من جدول الجيران: on/off")
+		adminMAC  = flag.String("admin-mac", "", "لو متحدد: اللوحة بتقبل الجهاز ده بس (127.0.0.1 دايمًا مسموح)")
 	)
 	flag.Parse()
 
@@ -95,6 +96,15 @@ func main() {
 	srv := &Server{store: store, nds: nds, token: *token, version: version}
 	if *neighMode != "off" {
 		srv.neigh = lookupNeighborMAC
+	}
+	if m := strings.TrimSpace(*adminMAC); m != "" {
+		nm, ok := normalizeMAC(m)
+		if !ok {
+			log.Fatalf("admin-mac غلط: %q (المطلوب AA:BB:CC:DD:EE:FF) — شغّل: sh install.sh --admin-mac off", m)
+		}
+		srv.adminMAC = nm
+		srv.adminNeigh = lookupNeighborMAC
+		log.Printf("لوحة الإدارة بتقبل الجهاز %s بس (و127.0.0.1)", nm)
 	}
 	srv.faskey, srv.fasSecure = readOpenNDSConfig(*ndsConf)
 	if srv.faskey == "" {

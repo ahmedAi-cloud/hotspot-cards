@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/subtle"
 	"encoding/json"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -22,6 +23,10 @@ type Server struct {
 	authFails map[string][]int64
 
 	neigh func(string) (string, error)
+
+	// قفل اللوحة على جهاز واحد (اختياري، الافتراضي مقفول = مفيش قفل)
+	adminMAC   string
+	adminNeigh func(string) (string, error)
 
 	orphanMu  sync.Mutex
 	orphanLog map[string]int64
@@ -118,12 +123,47 @@ func (s *Server) clearAuthFail(ip string) {
 	delete(s.authFails, ip)
 }
 
+// normalizeMAC: AA:BB:CC:DD:EE:FF أو بشرطات، بيرجّع بحروف كبيرة وفواصل نقطتين.
+func normalizeMAC(m string) (string, bool) {
+	hw, err := net.ParseMAC(strings.TrimSpace(m))
+	if err != nil || len(hw) != 6 {
+		return "", false
+	}
+	return strings.ToUpper(hw.String()), true
+}
+
+// adminAllowed: لو قفل الإدارة شغال، الطلب لازم يجي من MAC الأدمن (من جدول الجيران
+// بالـIP) أو من 127.0.0.1. أي فشل في القراءة = رفض (مش سماح). ده بيمنع عميل هوت سبوت
+// من استخدام توكن اتلقط؛ الـMAC نفسه ممكن يتزوّر، فالقفل طبقة زيادة مش بديل عن HTTPS.
+func (s *Server) adminAllowed(ip string) bool {
+	if s.adminMAC == "" {
+		return true
+	}
+	if pip := net.ParseIP(ip); pip != nil && pip.IsLoopback() {
+		return true
+	}
+	look := s.adminNeigh
+	if look == nil {
+		look = lookupNeighborMAC
+	}
+	mac, err := look(ip)
+	if err != nil || mac == "" {
+		return false
+	}
+	nm, ok := normalizeMAC(mac)
+	return ok && nm == s.adminMAC
+}
+
 // authGuard: الحاجز الوحيد لكل مسار محمي (API + الملفات + الطرفية + البوابة).
 // قبل كده كان في نسختين: نسخة الـAPI فيها عدّاد المحاولات ونسخة الملفات لأ،
 // فـ IP محظور كان لسه بياخد 401 على /api/exec و/api/files ويجرّب بلا حدود.
 func (s *Server) authGuard(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ip := remoteHost(r.RemoteAddr)
+		if !s.adminAllowed(ip) {
+			writeErr(w, 403, "الجهاز ده مش جهاز الإدارة المسموح")
+			return
+		}
 		if s.authBlocked(ip) {
 			writeErr(w, 429, "محاولات كلمة سر كتير غلط — استنى 5 دقايق")
 			return

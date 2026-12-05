@@ -75,37 +75,42 @@ restore_config() {
 	say "الإعدادات رجعت زي ما كانت. opennds وhotspotd اتوقفوا واتشالوا من التشغيل التلقائي (ولو عايزهم تاني شغّل install.sh)."
 }
 
-# ---------- قفل لوحة الإدارة (8080) على جهاز واحد
-# sh install.sh --admin-mac AA:BB:CC:DD:EE:FF   قفل على الجهاز ده
-# sh install.sh --admin-mac off                 رجوع لوضع الشبكة كلها
-# الجهاز بيتحط trustedmac في openNDS (بيعدّي من غير كارت) ومابنفتحش 8080 لعملاء الهوت سبوت.
-# SSH (22) مابيتأثرش أبدًا: لو الـMAC غلط، تقدر ترجع بـ --admin-mac off.
-ADMIN_FILE="/etc/hotspotd/admin_mac"
+# ---------- قفل لوحة الإدارة (8080) على جهاز واحد (داخل hotspotd)
+# sh install.sh --admin-mac AA:BB:CC:DD:EE:FF   اللوحة تقبل الجهاز ده بس
+# sh install.sh --admin-mac off                 رجوع لوضع الشبكة كلها (بالتوكن)
+# القفل بيتعمل جوّه hotspotd نفسه (بيقارن MAC صاحب الـIP من جدول الجيران بالـMAC ده)
+# مش في فايروول الراوتر: openNDS بيمرّر كل حاجة جاية من واجهة البوابة على سلسلة ndsRTR
+# قبل fw4، فقواعد fw4 مابتشوفش الباكيت، وtrustedmac مش بيفتح 8080 وبيدّي إنترنت ببلاش.
+# مفيش تغيير في openNDS ولا الفايروول، والاتصال من 127.0.0.1 (من الراوتر نفسه) دايمًا شغال.
+# لو الـMAC غلط: SSH شغال، شغّل --admin-mac off.
+ADMIN_FILE="/etc/hotspotd/admin_mac"     # قديم (v1.0.17): بنقراه ونمسحه
+HCONF="/etc/hotspotd/hotspotd.conf"
 valid_mac() { printf '%s' "$1" | grep -Eq '^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$'; }
-apply_admin_mac() {
-	_m="$1"
-	_old="$(cat "$ADMIN_FILE" 2>/dev/null || true)"
-	if [ -n "$_old" ]; then
-		uci -q del_list opennds.@opennds[0].trustedmac="$_old" || true
-	fi
-	if [ "$_m" = "off" ]; then
-		uci -q delete firewall.hotspotd_admin.src_mac || true
-		uci -q del_list opennds.@opennds[0].users_to_router="allow tcp port 8080" || true
-		uci add_list opennds.@opennds[0].users_to_router="allow tcp port 8080"
-		rm -f "$ADMIN_FILE"
-		say "قفل الإدارة اتشال: 8080 مفتوح لشبكة الراوتر زي الأول."
-	else
-		_m="$(printf '%s' "$_m" | tr 'A-F' 'a-f')"
-		uci -q del_list opennds.@opennds[0].users_to_router="allow tcp port 8080" || true
-		uci -q del_list opennds.@opennds[0].trustedmac="$_m" || true
-		uci add_list opennds.@opennds[0].trustedmac="$_m"
-		uci set firewall.hotspotd_admin.src_mac="$_m"
-		mkdir -p "$(dirname "$ADMIN_FILE")"
-		printf '%s\n' "$_m" > "$ADMIN_FILE"
-		say "8080 مقفول على جهاز الإدارة بس: $_m (عملاء الهوت سبوت مايوصلوش للوحة)"
-	fi
+conf_admin_mac() { # بيقرا ADMIN_MAC المتخزّن في ملف الإعدادات
+	[ -f "$HCONF" ] || return 0
+	sed -n 's/^ADMIN_MAC="\([^"]*\)"$/\1/p' "$HCONF" | head -1
+}
+set_conf_admin_mac() { # set_conf_admin_mac MAC|"" : بيعدّل سطر واحد في الملف
+	[ -f "$HCONF" ] || die "مفيش $HCONF — سطّب الأول"
+	_t="$HCONF.tmp.$$"
+	grep -v '^ADMIN_MAC=' "$HCONF" > "$_t" || true
+	[ -n "$1" ] && printf 'ADMIN_MAC="%s"\n' "$1" >> "$_t"
+	chmod 600 "$_t"
+	mv -f "$_t" "$HCONF"
+}
+# تنضيف أي حاجة عملها v1.0.17 (trustedmac + src_mac + شيل 8080): ده كان بيقفل اللوحة على الكل
+legacy_admin_cleanup() {
+	command -v uci >/dev/null 2>&1 || return 0
+	_o="$(cat "$ADMIN_FILE" 2>/dev/null || true)"
+	[ -n "$_o" ] || return 0
+	uci -q del_list opennds.@opennds[0].trustedmac="$_o" || true
+	uci -q delete firewall.hotspotd_admin.src_mac || true
+	uci -q del_list opennds.@opennds[0].users_to_router="allow tcp port 8080" || true
+	uci add_list opennds.@opennds[0].users_to_router="allow tcp port 8080"
 	uci commit opennds
 	uci commit firewall
+	rm -f "$ADMIN_FILE"
+	warn "شلت إعدادات v1.0.17 القديمة (trustedmac وقفل الفايروول). القفل بقى جوّه hotspotd."
 }
 
 # install.sh --restore-config: رجوع سريع من غير تسطيب
@@ -113,9 +118,15 @@ case "$1" in
 	--admin-mac)
 		[ -n "$2" ] || die "اكتب الـMAC أو off: sh install.sh --admin-mac AA:BB:CC:DD:EE:FF"
 		[ "$2" = "off" ] || valid_mac "$2" || die "شكل الـMAC غلط: $2 (المطلوب AA:BB:CC:DD:EE:FF)"
-		apply_admin_mac "$2"
-		/etc/init.d/firewall reload >/dev/null 2>&1 || true
-		/etc/init.d/opennds restart >/dev/null 2>&1 || true
+		if [ "$2" = "off" ]; then
+			set_conf_admin_mac ""
+			say "قفل الإدارة اتشال: اللوحة مفتوحة لأي جهاز على الشبكة (بالتوكن)."
+		else
+			set_conf_admin_mac "$(printf '%s' "$2" | tr 'a-f' 'A-F')"
+			say "اللوحة (8080) هتقبل الجهاز ده بس: $2. لازم يكون على نفس شبكة الراوتر مباشرة (من غير راوتر تاني في النص)."
+		fi
+		legacy_admin_cleanup
+		/etc/init.d/hotspotd restart >/dev/null 2>&1 || warn "ما قدرتش أعيد تشغيل hotspotd — شغّل: /etc/init.d/hotspotd restart"
 		exit 0
 		;;
 	--restore-config)
@@ -407,6 +418,21 @@ if [ -n "$FASKEY_OLD" ]; then
 else
 	FASKEY="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 fi
+# قفل الإدارة على جهاز: القيمة الصالحة من المتغير أولًا، ولو غلط بنتجاهله ونفضل
+# على القيمة المتخزنة (مش بنفتح اللوحة لكل الناس)، وبعدها نقرا اللي من v1.0.17.
+_ADM_SAVED="$(conf_admin_mac)"
+[ -n "$_ADM_SAVED" ] || _ADM_SAVED="$(cat "$ADMIN_FILE" 2>/dev/null || true)"
+if [ -n "${ADMIN_MAC:-}" ]; then
+	if valid_mac "$ADMIN_MAC"; then
+		_ADM="$(printf '%s' "$ADMIN_MAC" | tr 'a-f' 'A-F')"
+	else
+		warn "ADMIN_MAC شكله غلط ($ADMIN_MAC) — اتجاهلته وفضلت على القيمة المتخزنة: ${_ADM_SAVED:-مفيش}"
+		_ADM="$_ADM_SAVED"
+	fi
+else
+	_ADM="$_ADM_SAVED"
+fi
+valid_mac "$_ADM" || _ADM=""
 # بورت صفحة الدخول (FAS). متغير واحد عشان مايتعارضش بين uci والفحص
 FAS_PORT=2080
 API_PORT=8080
@@ -420,6 +446,7 @@ NDSCTL="$NDSCTL_BIN"
 POLL_SECS="20"
 FASKEY="$FASKEY"
 EOF
+[ -n "$_ADM" ] && printf 'ADMIN_MAC="%s"\n' "$_ADM" >> "$CONF"
 chmod 600 "$CONF"
 printf '%s' "$TOKEN" > "$DIR/token"
 chmod 600 "$DIR/token"
@@ -443,7 +470,8 @@ start_service() {
 	procd_open_instance
 	procd_set_param command "$PROG" -api "${API_ADDR:-:8080}" -fas "${FAS_ADDR:-:2080}" \
 		-db "${DB_PATH:-/etc/hotspotd/cards.db.json}" -ndsctl "${NDSCTL:-/usr/sbin/ndsctl}" \
-		-poll "${POLL_SECS:-20}" -token-file "${TOKEN_FILE:-/etc/hotspotd/token}"
+		-poll "${POLL_SECS:-20}" -token-file "${TOKEN_FILE:-/etc/hotspotd/token}" \
+		-admin-mac "${ADMIN_MAC:-}"
 	procd_set_param respawn 3600 5 0
 	procd_set_param stdout 1
 	procd_set_param stderr 1
@@ -492,14 +520,7 @@ EOF
 # فالشرط مش بيتحقق والعميل بياخد ERR_CONNECTION_REFUSED على صفحة الدخول.
 # ماينفعش نحل ده بـ fasremotefqdn='disable': ساعتها openNDS بيحاول يعمل resolve
 # للدومين "disable" (fw_iptables.c:401) وبيعطل. فالسماح لازم يكون من ناحيتنا.
-# ADMIN_MAC (من المتغير أو من آخر تشغيل): 8080 مايتفتحش لعملاء الهوت سبوت
-_ADM="${ADMIN_MAC:-$(cat "$ADMIN_FILE" 2>/dev/null || true)}"
-if [ -n "$_ADM" ] && ! valid_mac "$_ADM"; then
-	warn "ADMIN_MAC شكله غلط ($_ADM) — اتجاهلته. المطلوب AA:BB:CC:DD:EE:FF"
-	_ADM=""
-fi
 for _port in $API_PORT $FAS_PORT; do
-	[ -n "$_ADM" ] && [ "$_port" = "$API_PORT" ] && continue
 	if ! uci -q get opennds.@opennds[0].users_to_router 2>/dev/null | grep -q "port $_port"; then
 		uci add_list opennds.@opennds[0].users_to_router="allow tcp port $_port"
 		uci commit opennds
@@ -517,10 +538,11 @@ set firewall.hotspotd_admin.dest_port='8080'
 set firewall.hotspotd_admin.target='ACCEPT'
 commit firewall
 EOF
+legacy_admin_cleanup
 if [ -n "$_ADM" ]; then
-	apply_admin_mac "$_ADM"
+	say "لوحة الإدارة (8080) مقفولة على جهاز واحد جوّه hotspotd: $_ADM"
 else
-	warn "لوحة الإدارة (8080) مفتوحة لأي جهاز على الشبكة وبـHTTP عادي. قبل ما تبيع لعملاء حقيقيين اقفلها على جهازك: sh install.sh --admin-mac AA:BB:CC:DD:EE:FF (ولو غلطت: --admin-mac off)"
+	warn "لوحة الإدارة (8080) مفتوحة لأي جهاز على الشبكة وبـHTTP عادي (محمية بالتوكن). قبل عملاء حقيقيين اقفلها على جهازك: sh install.sh --admin-mac AA:BB:CC:DD:EE:FF (ولو غلطت: --admin-mac off)"
 fi
 
 # --- binauth-place: مكان سكربت BinAuth حسب نسخة openNDS ---

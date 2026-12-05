@@ -26,7 +26,8 @@ start_service() {
 		-ndsctl "${NDSCTL:-/usr/sbin/ndsctl}" \
 		-poll "${POLL_SECS:-20}" \
 		-opennds-conf "${OPENNDS_CONF:-/etc/config/opennds}" \
-		-token-file "${TOKEN_FILE:-/etc/hotspotd/token}"
+		-token-file "${TOKEN_FILE:-/etc/hotspotd/token}" \
+		-admin-mac "${ADMIN_MAC:-}"
 	procd_set_param respawn 3600 5 0
 	procd_set_param stdout 1
 	procd_set_param stderr 1

@@ -128,3 +128,78 @@ func doGET(t *testing.T, mux *http.ServeMux, path string) string {
 	mux.ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
 	return rec.Body.String()
 }
+
+// ---------- QR على الكارت: الكود بيوصل من originurl ويتملا في الخانة ----------
+
+func TestQRCodeFromURL(t *testing.T) {
+	cases := map[string]string{
+		"http://192.168.1.1/c/12345678":  "12345678",
+		"http://192.168.1.1/c/abcd2345":  "ABCD2345",
+		"http://192.168.1.1/c/12345678/": "12345678",
+		"http://192.168.1.1/?c=99887766": "99887766",
+		"http://192.168.1.1/":            "",
+		"http://192.168.1.1/c/12-34":     "",
+		"http://192.168.1.1/c/":          "",
+		"javascript:alert(1)":            "",
+		"":                               "",
+		"http://192.168.1.1/c/123456789012345678901234567890": "",
+	}
+	for in, want := range cases {
+		if got := qrCodeFromURL(in); got != want {
+			t.Fatalf("%q -> %q، المفروض %q", in, got, want)
+		}
+	}
+}
+
+// الصفحة الافتراضية: الخانة جاهزة بالكود
+func TestFASPrefillsCodeFromQR(t *testing.T) {
+	s := testServer(t)
+	blob := fasBlob("AA:BB:CC:00:00:21", "10.0.0.21", "hidQR", "http://192.168.1.1/c/12345678")
+	req := httptest.NewRequest("GET", "/fas?fas="+url.QueryEscape(blob), nil)
+	rec := httptest.NewRecorder()
+	s.handleFASGet(rec, req)
+	page := rec.Body.String()
+	if !strings.Contains(page, `name="code"`) || !strings.Contains(page, `value="12345678"`) {
+		t.Fatalf("الكود مش متملي في الصفحة:\n%s", page[:min(len(page), 900)])
+	}
+	if ticketFromPage(page) == "" {
+		t.Fatal("مفيش تذكرة في صفحة الـQR")
+	}
+}
+
+// التصميم المخصص: سكربت بيملا الخانة (مش بنلمس HTML المستخدم)
+func TestFASPrefillsCodeInCustomTemplate(t *testing.T) {
+	s := testServer(t)
+	st := s.store.Settings()
+	st.PortalLogin = `<html><body><form method="post" action="/login"><input type="hidden" name="fas" value="{{raw}}"><input type="hidden" name="t" value="{{tid}}"><input type="text" name="code"></form></body></html>`
+	if err := s.store.SetSettings(st); err != nil {
+		t.Fatal(err)
+	}
+	blob := fasBlob("AA:BB:CC:00:00:22", "10.0.0.22", "hidQR2", "http://192.168.1.1/c/55667788")
+	req := httptest.NewRequest("GET", "/fas?fas="+url.QueryEscape(blob), nil)
+	rec := httptest.NewRecorder()
+	s.handleFASGet(rec, req)
+	page := rec.Body.String()
+	if !strings.Contains(page, `55667788`) || !strings.Contains(page, "querySelectorAll") {
+		t.Fatalf("السكربت مش موجود في التصميم المخصص:\n%s", page)
+	}
+	if strings.Contains(page, "{{") {
+		t.Fatalf("علامة مخصصة ماتستبدلتش:\n%s", page)
+	}
+}
+
+// من غير QR: الصفحة زي ما هي (السلوك الافتراضي مااتغيّرش)
+func TestFASNoPrefillWithoutQR(t *testing.T) {
+	s := testServer(t)
+	blob := fasBlob("AA:BB:CC:00:00:23", "10.0.0.23", "hidQR3", "http://example.com/page")
+	req := httptest.NewRequest("GET", "/fas?fas="+url.QueryEscape(blob), nil)
+	rec := httptest.NewRecorder()
+	s.handleFASGet(rec, req)
+	page := rec.Body.String()
+	if strings.Contains(page, `maxlength="20" value=`) {
+		t.Fatalf("في قيمة متملية من غير QR:\n%s", page[:min(len(page), 900)])
+	}
+	if strings.Contains(page, "querySelectorAll") {
+		t.Fatal("سكربت الـQR ظهر من غير QR")
+	}
+}

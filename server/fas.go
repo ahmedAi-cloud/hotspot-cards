@@ -337,6 +337,11 @@ func ndsAuthURL(info fasInfo, rhid, redir, custom string) string {
 
 func (s *Server) renderDone(w http.ResponseWriter, st Settings, info fasInfo, code, msg, rhid, custom string) {
 	redir := safeRedir(info.OriginURL)
+	// لو الدخول جاي من QR الكارت، الرابط الأصلي هو /c/CODE — مش هنرجّع العميل له
+	// بعد ما يتصل (هيلاقي 404 من صفحة الراوتر). بنوديه لصفحة الفحص العادية.
+	if qrCodeFromURL(info.OriginURL) != "" {
+		redir = safeRedir("")
+	}
 	var extra strings.Builder
 	if authURL := ndsAuthURL(info, rhid, redir, custom); authURL != "" {
 		// openNDS هو اللي بيوثّق الجلسة بعد ما نرجّعله الـ rhid

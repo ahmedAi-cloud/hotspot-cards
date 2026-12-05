@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 )
 
 var errExample = errors.New("ip neigh فشل")
@@ -108,5 +109,56 @@ func TestNormalizeMAC(t *testing.T) {
 		if _, ok := normalizeMAC(bad); ok {
 			t.Fatalf("%q اتقبل", bad)
 		}
+	}
+}
+
+// القبول مش بيتكاش: لو الـIP اتنقل لجهاز تاني (DHCP) في نفس الثانية،
+// الجهاز الجديد ماياخدش 200 بكاش قديم حتى لو معاه التوكن الصح.
+func TestAdminAcceptNotCached(t *testing.T) {
+	srv := testServer(t)
+	srv.adminMAC = "AA:BB:CC:DD:EE:0F"
+	cur := "aa:bb:cc:dd:ee:0f"
+	srv.adminNeigh = func(string) (string, error) { return cur, nil }
+	m := apiMux(t, srv)
+	if c := adminReq(m, "10.0.0.2:5555", "t"); c != 200 {
+		t.Fatalf("الأدمن = %d", c)
+	}
+	// نفس الـIP بقى لجهاز تاني
+	cur = "11:22:33:44:55:66"
+	if c := adminReq(m, "10.0.0.2:5555", "t"); c != 403 {
+		t.Fatalf("جهاز تاني واخد نفس الـIP = %d، المفروض 403 فورًا", c)
+	}
+	// ورجوعه بيستنى انتهاء كاش الرفض (3 ثواني) — مش شرط هنا، بيتجرّب في
+	// TestAdminDenyCacheExpires بوقت أقصر. المهم إن القبول مااتكاشش.
+}
+
+// الرفض بيتكاش 3-4 ثواني بس: الفلود محمي، وبعد ما الـMAC يتصلح الطلب بيعدي
+// من غير ما يستنى كتير.
+func TestAdminDenyCacheExpires(t *testing.T) {
+	old := adminDenyTTL
+	adminDenyTTL = 60 * time.Millisecond
+	defer func() { adminDenyTTL = old }()
+
+	srv := testServer(t)
+	srv.adminMAC = "AA:BB:CC:DD:EE:0F"
+	mac := "11:22:33:44:55:66"
+	calls := 0
+	srv.adminNeigh = func(string) (string, error) { calls++; return mac, nil }
+	m := apiMux(t, srv)
+	for i := 0; i < 5; i++ {
+		if c := adminReq(m, "10.0.0.5:5555", "t"); c != 403 {
+			t.Fatalf("مرفوض = %d", c)
+		}
+	}
+	if calls != 1 {
+		t.Fatalf("الرفض مش متكاش: %d lookup", calls)
+	}
+	time.Sleep(90 * time.Millisecond)
+	mac = "aa:bb:cc:dd:ee:0f"
+	if c := adminReq(m, "10.0.0.5:5555", "t"); c != 200 {
+		t.Fatalf("بعد ما الـMAC اتصلح = %d، المفروض 200 من غير انتظار", c)
+	}
+	if calls != 2 {
+		t.Fatalf("lookup بعد انتهاء الكاش = %d، المفروض 2", calls)
 	}
 }

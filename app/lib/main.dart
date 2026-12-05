@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show rootBundle;
+import 'package:pdf/widgets.dart' as pw;
 
 import 'api.dart';
 import 'files_screen.dart';
@@ -1459,6 +1461,7 @@ class _VouchersScreenState extends State<VouchersScreen> {
   String _lastBatch = '';
   String? _lastFile;
   int _template = 3;
+  bool _qr = true;
   HotspotSettings _saved = const HotspotSettings();
 
   @override
@@ -1522,6 +1525,25 @@ class _VouchersScreenState extends State<VouchersScreen> {
     return _profiles.isEmpty ? null : _profiles.first.profile;
   }
 
+  /// عنوان الراوتر اللي في إعدادات التطبيق — منه بنبني رابط الـQR
+  /// (http://<العنوان>/c/<الكود>، البورت 80 لأن openNDS هو اللي بيحوّله للبوابة).
+  String? get _qrHost {
+    try {
+      var b = widget.api.base.trim();
+      if (b.isEmpty) return null;
+      if (!b.startsWith('http://') && !b.startsWith('https://')) b = 'http://$b';
+      final h = Uri.parse(b).host;
+      return h.isEmpty ? null : h;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<pw.Font> _arabicFont() async {
+    final data = await rootBundle.load('assets/fonts/NotoSansArabic-Regular.ttf');
+    return pw.Font.ttf(data);
+  }
+
   Future<void> _generate() async {
     final p = _selected;
     if (p == null) {
@@ -1572,9 +1594,12 @@ class _VouchersScreenState extends State<VouchersScreen> {
     try {
       final bytes = await buildCardsPdf(
         codes: _lastCodes,
+        arabic: await _arabicFont(),
         sizeLabel: _sizeLabel,
         priceLabel: _priceLabel,
         template: _template,
+        portalHost: _qrHost,
+        showQr: _qr,
       );
       final stamp = DateTime.now().millisecondsSinceEpoch;
       final path = '${_saveDir()}${Platform.pathSeparator}cards-$stamp.pdf';
@@ -1638,9 +1663,12 @@ class _VouchersScreenState extends State<VouchersScreen> {
       });
       final bytes = await buildCardsPdf(
         codes: _lastCodes,
+        arabic: await _arabicFont(),
         sizeLabel: size,
         priceLabel: price,
         template: _template,
+        portalHost: _qrHost,
+        showQr: _qr,
       );
       final stamp = DateTime.now().millisecondsSinceEpoch;
       final path = '${_saveDir()}${Platform.pathSeparator}cards-$stamp.pdf';
@@ -1755,7 +1783,20 @@ class _VouchersScreenState extends State<VouchersScreen> {
                         ),
                       ),
                     ]),
-                    const SizedBox(height: 14),
+                    const SizedBox(height: 4),
+                    SwitchListTile(
+                      value: _qr && _qrHost != null,
+                      onChanged: _qrHost == null ? null : (v) => setState(() => _qr = v),
+                      title: const Text('QR على الكارت', style: TextStyle(fontSize: 13)),
+                      subtitle: Text(
+                        _qrHost == null
+                            ? 'اكتب عنوان الجهاز الأول عشان الـQR يشتغل'
+                            : 'بيفتح البوابة والكود جاهز · $_qrHost',
+                        style: const TextStyle(fontSize: 11.5, color: Colors.black45),
+                      ),
+                      contentPadding: EdgeInsets.zero,
+                    ),
+                    const SizedBox(height: 10),
                     const Text('شكل الكارت',
                         style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: kDark)),
                     const SizedBox(height: 6),

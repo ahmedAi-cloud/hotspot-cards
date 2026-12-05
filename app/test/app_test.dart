@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:pdf/widgets.dart' as pw;
 
 import 'package:hotspot_manager/main.dart';
 import 'package:hotspot_manager/models.dart';
@@ -46,17 +48,42 @@ void main() {
   });
 
   test('pdf sheet has 40 slots and real pdf header', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    final font = pw.Font.ttf(await rootBundle.load('assets/fonts/NotoSansArabic-Regular.ttf'));
     final codes = List.generate(
         40, (i) => 'AB${i.toString().padLeft(2, '0')}-CD${i.toString().padLeft(2, '0')}');
     for (final t in [1, 2, 3]) {
       final bytes = await buildCardsPdf(
-          codes: codes, sizeLabel: '2 جيجا', priceLabel: '30 جنيه', template: t);
+          codes: codes, arabic: font, sizeLabel: '2 جيجا', priceLabel: '30 جنيه', template: t);
       expect(bytes.length, greaterThan(1000));
       expect(String.fromCharCodes(bytes.sublist(0, 4)), '%PDF');
     }
-    final noPrice =
-        await buildCardsPdf(codes: codes, sizeLabel: '2 جيجا', priceLabel: '', template: 3);
+    final noPrice = await buildCardsPdf(
+        codes: codes, arabic: font, sizeLabel: '2 جيجا', priceLabel: '', template: 3);
     expect(noPrice.length, greaterThan(1000));
+  });
+
+  test('pdf sheet draws a QR per card when a portal host is given', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    final font = pw.Font.ttf(await rootBundle.load('assets/fonts/NotoSansArabic-Regular.ttf'));
+    final codes = List.generate(40, (i) => '123456${i.toString().padLeft(2, '0')}');
+    for (final t in [1, 2, 3]) {
+      final plain = await buildCardsPdf(
+          codes: codes, arabic: font, sizeLabel: '2 جيجا', priceLabel: '30 جنيه', template: t);
+      final withQr = await buildCardsPdf(
+          codes: codes,
+          arabic: font,
+          sizeLabel: '2 جيجا',
+          priceLabel: '30 جنيه',
+          template: t,
+          portalHost: '192.168.1.1');
+      expect(String.fromCharCodes(withQr.sublist(0, 4)), '%PDF');
+      expect(withQr.length, greaterThan(plain.length));
+      // مفيش عنوان = مفيش QR حتى لو الطلب شغال
+      final noHost = await buildCardsPdf(
+          codes: codes, arabic: font, template: t, portalHost: '', showQr: true);
+      expect(noHost.length, lessThan(withQr.length));
+    }
   });
 
   test('settings keep the chosen card template', () {

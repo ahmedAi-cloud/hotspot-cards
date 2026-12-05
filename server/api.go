@@ -28,7 +28,7 @@ type Server struct {
 	adminMAC   string
 	adminNeigh func(string) (string, error)
 	adminMu    sync.Mutex
-	adminCache map[string]adminVerdict
+	adminCache map[string]time.Time // وقت آخر رفض لكل IP — القبول مش بيتكاش
 
 	orphanMu  sync.Mutex
 	orphanLog map[string]int64
@@ -137,12 +137,15 @@ func normalizeMAC(m string) (string, bool) {
 // adminAllowed: لو قفل الإدارة شغال، الطلب لازم يجي من MAC الأدمن (من جدول الجيران
 // بالـIP) أو من 127.0.0.1. أي فشل في القراءة = رفض (مش سماح). ده بيمنع عميل هوت سبوت
 // من استخدام توكن اتلقط؛ الـMAC نفسه ممكن يتزوّر، فالقفل طبقة زيادة مش بديل عن HTTPS.
-type adminVerdict struct {
-	ok bool
-	at time.Time
-}
 
-const adminCacheTTL = 8 * time.Second
+// adminDenyTTL: الرفض بس بيتكاش، ولوقت قصير. القبول بيتأكد من جدول الجيران في
+// كل طلب: لو جهاز الإدارة مشي وDHCP إدا نفس الـIP لجهاز تاني، الجهاز التاني
+// ماياخدش 200 من كاش قديم. والكاش للرفض هو اللي بيمنع الفلود: عميل معاه التوكن
+// وMAC غلط بياخد 403 من غير ما نشغّل ip neigh في كل طلب.
+var adminDenyTTL = 3 * time.Second
+
+// adminCacheMax: أقصى عدد IP في كاش الرفض قبل ما نصفّره (حماية للذاكرة)
+const adminCacheMax = 256
 
 func (s *Server) adminAllowed(ip string) bool {
 	if s.adminMAC == "" {
@@ -152,19 +155,30 @@ func (s *Server) adminAllowed(ip string) bool {
 		return true
 	}
 	s.adminMu.Lock()
-	if v, ok := s.adminCache[ip]; ok && time.Since(v.at) < adminCacheTTL {
+	if at, ok := s.adminCache[ip]; ok {
+		if time.Since(at) < adminDenyTTL {
+			s.adminMu.Unlock()
+			return false
+		}
+		delete(s.adminCache, ip)
+	}
+	s.adminMu.Unlock()
+
+	if s.adminLookup(ip) {
+		// قبول: من غير كاش، وبيمسح أي رفض قديم للـIP
+		s.adminMu.Lock()
+		delete(s.adminCache, ip)
 		s.adminMu.Unlock()
-		return v.ok
+		return true
 	}
-	s.adminMu.Unlock()
-	res := s.adminLookup(ip)
+
 	s.adminMu.Lock()
-	if s.adminCache == nil || len(s.adminCache) > 256 {
-		s.adminCache = map[string]adminVerdict{}
+	if s.adminCache == nil || len(s.adminCache) >= adminCacheMax {
+		s.adminCache = map[string]time.Time{}
 	}
-	s.adminCache[ip] = adminVerdict{ok: res, at: time.Now()}
+	s.adminCache[ip] = time.Now()
 	s.adminMu.Unlock()
-	return res
+	return false
 }
 
 func (s *Server) adminLookup(ip string) bool {

@@ -6,6 +6,7 @@ import (
 	"log"
 	"math"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -163,6 +164,51 @@ func usageHTML(c *Card, p *Profile, sess *Session, now int64) string {
 
 // ---------- صفحة الدخول ----------
 
+// qrCodeFromURL: كود الكارت اللي جاي من الـQR المطبوع على الكارت.
+// الـQR بيفتح http://<الراوتر>/c/<الكود> وانت لسه مش متصل، فـopenNDS بيحوّلك
+// لصفحة الدخول ومعاه الرابط الأصلي في originurl — والكود بيوصل منه.
+// بنقبل كمان ?c=<الكود> احتياطيًا.
+func qrCodeFromURL(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	var code string
+	if strings.HasPrefix(u.Path, "/c/") {
+		code = u.Path[len("/c/"):]
+	}
+	if code == "" {
+		code = u.Query().Get("c")
+	}
+	code = strings.ToUpper(strings.Trim(strings.TrimSpace(code), "/"))
+	if code == "" || len(code) > 24 {
+		return ""
+	}
+	for _, r := range code {
+		if !(r >= '0' && r <= '9') && !(r >= 'A' && r <= 'Z') {
+			return ""
+		}
+	}
+	return code
+}
+
+// prefillInput: بيملا خانة الكود بالكود اللي في الـQR. للتصميم المخصص بنعملها
+// بسكربت صغير، عشان تشتغل مع أي تصميم فيه input[name=code].
+func prefillInput(page, code string) string {
+	if code == "" {
+		return page
+	}
+	js := `<script>(function(){var v="` + code + `";var a=document.querySelectorAll('input[name="code"],#code');for(var i=0;i<a.length;i++){if(!a[i].value){a[i].value=v;}}})();</script>`
+	if i := strings.LastIndex(page, "</body>"); i >= 0 {
+		return page[:i] + js + page[i:]
+	}
+	return page + js
+}
+
 func (s *Server) portalLogin(st Settings, info fasInfo, tid, errMsg string) string {
 	vars := map[string]string{
 		"net":   html.EscapeString(st.NetName),
@@ -177,8 +223,13 @@ func (s *Server) portalLogin(st Settings, info fasInfo, tid, errMsg string) stri
 	if errMsg != "" {
 		vars["error"] = `<div class="err">` + html.EscapeString(errMsg) + `</div>`
 	}
+	prefill := qrCodeFromURL(info.OriginURL)
 	if tpl := strings.TrimSpace(st.PortalLogin); tpl != "" && loginTemplateOK(tpl) {
-		return fillTemplate(tpl, vars)
+		return prefillInput(fillTemplate(tpl, vars), prefill)
+	}
+	codeVal := ""
+	if prefill != "" {
+		codeVal = ` value="` + html.EscapeString(prefill) + `"`
 	}
 	var b strings.Builder
 	b.WriteString(portalHead(st.NetName))
@@ -189,7 +240,7 @@ func (s *Server) portalLogin(st Settings, info fasInfo, tid, errMsg string) stri
 	fmt.Fprintf(&b, `<input type="hidden" name="fas" value="%s"><input type="hidden" name="t" value="%s">`,
 		vars["raw"], vars["tid"])
 	b.WriteString(`<label>كود الكارت</label>
-<input type="text" name="code" class="codeinput" dir="ltr" inputmode="numeric" autocapitalize="characters" autocomplete="off" spellcheck="false" autofocus placeholder="0000 0000" maxlength="20">
+<input type="text" name="code" class="codeinput" dir="ltr" inputmode="numeric" autocapitalize="characters" autocomplete="off" spellcheck="false" autofocus placeholder="0000 0000" maxlength="20"` + codeVal + `>
 <button type="submit">اتصل</button>
 <button type="button" class="ghost" onclick="location.href='/prices'">الأسعار</button>
 </form>`)

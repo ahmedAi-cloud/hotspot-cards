@@ -14,7 +14,16 @@ uci -q delete opennds.@opennds[0].faspath
 uci -q delete opennds.@opennds[0].fas_secure_enabled
 uci -q delete opennds.@opennds[0].faskey
 uci -q delete opennds.@opennds[0].users_to_router
-uci -q delete opennds.@opennds[0].trustedmac   # من v1.0.17: كان بيدّي إنترنت ببلاش
+# trustedmac (من v1.0.17): كان بيدّي إنترنت ببلاش، فبنشيله. بس ممكن حد يكون حاطه
+# بإيده قبل التسطيب — فبنطبع القيمة اللي اتشالت عشان يرجّعها لو محتاجها.
+_TM="$(uci -q get opennds.@opennds[0].trustedmac 2>/dev/null || true)"
+if [ -n "$_TM" ]; then
+	echo "تحذير: trustedmac كان متسجل في openNDS بالقيمة: $_TM"
+	echo "  بيتشال دلوقتي، لأنه بيدّي إنترنت من غير كارت لأجهزة معينة."
+	echo "  لو انت اللي حاططه بإيدك قبل التسطيب، رجّعه بالأمر ده:"
+	echo "  uci set opennds.@opennds[0].trustedmac='$_TM' && uci commit opennds && /etc/init.d/opennds restart"
+fi
+uci -q delete opennds.@opennds[0].trustedmac
 uci -q delete opennds.@opennds[0].custombinauth
 # binauth نفسه منمسحوش: ده بتاع openNDS الأصلي. بنرجّعه لأصله بس لو كنا غيّرناه
 if [ -x /usr/lib/opennds/binauth_log.sh ]; then

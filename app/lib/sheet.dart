@@ -1,29 +1,50 @@
 import 'dart:math' as math;
 
-import 'package:flutter/services.dart' show rootBundle;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
 /// ورقة الطباعة: A4، 40 كارت، 4×10، 46×25 مم، أبيض وأسود.
 /// الكارت فيه: الكود + الحجم + السعر. من غير سرعة.
 /// template: 1 مرتب / 2 شريط الحجم / 3 بسيط (الافتراضي).
+///
+/// QR (اختياري): بيشاور على http://<عنوان الراوتر>/c/<الكود>. العميل بيمسحه وهو
+/// متوصل بالواي فاي وقبل ما يسجل، openNDS بيحوّله لصفحة الدخول، والكود بيوصل
+/// في الرابط الأصلي (originurl) فبيتكتب في الخانة لوحده.
+///
+/// الدالة دي Dart عادي (مش Flutter) عشان تتحط تحت اختبار من غير بناء التطبيق:
+/// الخط بيتقرأ بره وبيتبعت هنا.
 Future<List<int>> buildCardsPdf({
   required List<String> codes,
-  required String sizeLabel,
-  required String priceLabel,
+  required pw.Font arabic,
+  String sizeLabel = '',
+  String priceLabel = '',
   int template = 3,
   int perPage = 40,
+  String? portalHost,
+  bool showQr = true,
 }) async {
-  final fontData = await rootBundle.load('assets/fonts/NotoSansArabic-Regular.ttf');
-  final arabic = pw.Font.ttf(fontData);
-
   const cardW = 46 * PdfPageFormat.mm;
   const cardH = 25 * PdfPageFormat.mm;
   const cols = 4;
   const rows = 10;
 
+  final host = (portalHost ?? '').trim();
+  final qrOn = showQr && host.isNotEmpty;
+  const qrSize = 15 * PdfPageFormat.mm;
+
   pw.TextStyle ar(double size, {PdfColor? color}) =>
       pw.TextStyle(font: arabic, fontSize: size, color: color ?? PdfColors.black);
+
+  pw.Widget qr(String code) => pw.BarcodeWidget(
+        barcode: pw.Barcode.qrCode(errorCorrectLevel: pw.BarcodeQRCorrectionLevel.medium),
+        data: 'http://$host/c/$code',
+        width: qrSize,
+        height: qrSize,
+        drawText: false,
+        color: PdfColors.black,
+        // منطقة سكونة حوالين الـQR — من غيرها الموبايل بيلخبط
+        margin: const pw.EdgeInsets.all(1.4 * PdfPageFormat.mm),
+      );
 
   pw.Widget card(String? code) {
     if (code == null) return pw.SizedBox(width: cardW, height: cardH);
@@ -31,23 +52,19 @@ Future<List<int>> buildCardsPdf({
     final codeWidget = pw.Text(
       code,
       style: pw.TextStyle(
-          font: pw.Font.courierBold(), fontSize: template == 3 ? 14 : 13, letterSpacing: 1),
+        font: pw.Font.courierBold(),
+        fontSize: qrOn ? 11 : (template == 3 ? 14 : 13),
+        letterSpacing: qrOn ? 0.4 : 1,
+      ),
       textDirection: pw.TextDirection.ltr,
     );
 
     pw.Widget body;
+    var qrPlaced = false;
     if (template == 2) {
-      body = pw.Column(
+      final content = pw.Column(
         crossAxisAlignment: pw.CrossAxisAlignment.stretch,
         children: [
-          pw.SizedBox(height: 1.5),
-          pw.Container(
-            height: 12,
-            alignment: pw.Alignment.center,
-            color: PdfColors.black,
-            child: pw.Text(sizeLabel,
-                style: ar(6.5, color: PdfColors.white), textDirection: pw.TextDirection.rtl),
-          ),
           pw.Expanded(child: pw.Center(child: codeWidget)),
           pw.Padding(
             padding: const pw.EdgeInsets.fromLTRB(4, 0, 4, 3),
@@ -72,6 +89,29 @@ Future<List<int>> buildCardsPdf({
           ),
         ],
       );
+      // شريط الحجم بيفضل بعرض الكارت كله، والـQR جنب المحتوى تحته
+      body = pw.Column(
+        crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+        children: [
+          pw.SizedBox(height: 1.5),
+          pw.Container(
+            height: 12,
+            alignment: pw.Alignment.center,
+            color: PdfColors.black,
+            child: pw.Text(sizeLabel,
+                style: ar(6.5, color: PdfColors.white), textDirection: pw.TextDirection.rtl),
+          ),
+          pw.Expanded(
+            child: qrOn
+                ? pw.Row(
+                    crossAxisAlignment: pw.CrossAxisAlignment.center,
+                    children: [pw.Expanded(child: content), qr(code)],
+                  )
+                : content,
+          ),
+        ],
+      );
+      qrPlaced = qrOn;
     } else if (template == 1) {
       body = pw.Column(
         children: [
@@ -107,19 +147,29 @@ Future<List<int>> buildCardsPdf({
             mainAxisAlignment: pw.MainAxisAlignment.center,
             crossAxisAlignment: pw.CrossAxisAlignment.center,
             children: [
-              pw.Text(sizeLabel, style: ar(7), textDirection: pw.TextDirection.rtl),
+              pw.Text(sizeLabel, style: ar(qrOn ? 6.5 : 7), textDirection: pw.TextDirection.rtl),
               if (hasPrice) ...[
                 pw.Container(
                   width: 0.5,
                   height: 8,
-                  margin: const pw.EdgeInsets.symmetric(horizontal: 5),
+                  margin: const pw.EdgeInsets.symmetric(horizontal: 4),
                   color: PdfColors.grey600,
                 ),
-                pw.Text(priceLabel, style: ar(7), textDirection: pw.TextDirection.rtl),
+                pw.Text(priceLabel, style: ar(qrOn ? 6.5 : 7), textDirection: pw.TextDirection.rtl),
               ],
             ],
           ),
           pw.SizedBox(height: 4),
+        ],
+      );
+    }
+
+    if (qrOn && !qrPlaced) {
+      body = pw.Row(
+        crossAxisAlignment: pw.CrossAxisAlignment.center,
+        children: [
+          pw.Expanded(child: body),
+          qr(code),
         ],
       );
     }

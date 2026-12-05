@@ -17,6 +17,16 @@ say() { printf '\033[1;32m==>\033[0m %s\n' "$1"; }
 warn() { printf '\033[1;33m[!]\033[0m %s\n' "$1" >&2; }
 die() { printf '\033[1;31m[x]\033[0m %s\n' "$1" >&2; exit 1; }
 
+# busybox على OpenWrt مفيهاش أمر install (ده من coreutils)، فكل تسطيب ملف
+# بيتم بـ cp + chmod. قبل كده كان install -m 0755 والتسطيب بيقف على
+# "install: not found" في راوتر نضيف.
+put() { # put MODE SRC DST
+	_put_mode="$1"
+	_put_src="$2"
+	_put_dst="$3"
+	cp -f "$_put_src" "$_put_dst" && chmod "$_put_mode" "$_put_dst"
+}
+
 # فشل في قواعد البوابة: بنوقف الخدمتين قبل الخروج، عشان مايفضلش نص بوابة شغال
 # على راوتر المستخدم بيستخدمه. الرسالة بتقول الحالة الحقيقية بعد الإيقاف.
 fail_gateway() {
@@ -267,7 +277,7 @@ resolve_script() {
 SRC="$1"
 if [ -n "$SRC" ] && [ -f "$SRC" ]; then
 	say "بنستخدم الملف اللي معاك: $SRC"
-	install -m 0755 "$SRC" "$PROG"
+	put 0755 "$SRC" "$PROG"
 else
 	TMP="/tmp/hotspotd.$$"
 	SUMS="/tmp/hotspotd-sums.$$"
@@ -281,7 +291,7 @@ else
 	GOT="$(sha256sum "$TMP" | awk '{print $1}')"
 	[ "$GOT" = "$WANT" ] || die "البصمة مش مطابقة! المتوقع $WANT والموجود $GOT — مش هسطّب الملف ده"
 	say "البصمة سليمة ✓"
-	install -m 0755 "$TMP" "$PROG"
+	put 0755 "$TMP" "$PROG"
 	rm -f "$TMP" "$SUMS"
 fi
 say "البرنامج اتسطب في $PROG"
@@ -291,10 +301,19 @@ say "البرنامج اتسطب في $PROG"
 # واحد بس (install.sh) بياخد تسطيب كامل من غير ملفات زيادة. من غير binauth.sh
 # الحدود مش بتتطبق من أول لحظة، وده مش تحذير عادي — بنوقف التسطيب.
 BINAUTH_SRC="$(resolve_script binauth.sh "$(dirname "$0")/openwrt/binauth.sh")" || BINAUTH_SRC=""
+# راوتر من غير إنترنت: لو النسخة مسطبة خلاص بنستخدمها بدل ما نوقف التسطيب
+if [ -z "$BINAUTH_SRC" ] && [ -f "$DIR/binauth.sh" ]; then
+	BINAUTH_SRC="$DIR/binauth.sh"
+	say "مش قادر أنزّل binauth.sh — هستخدم النسخة المسطبة على الراوتر"
+fi
 if [ -z "$BINAUTH_SRC" ]; then
 	die "مش لاقي binauth.sh ولا قدرت أنزّله. نزّله من صفحة Releases وحطه في مجلد openwrt جنب install.sh، أو شغّل install.sh من النسخة الكاملة (Source code zip). من غير السكربت ده الحدود مش بتتطبق من أول لحظة."
 fi
 INIT_SRC="$(resolve_script hotspotd.init "$(dirname "$0")/openwrt/hotspotd.init")" || INIT_SRC=""
+if [ -z "$INIT_SRC" ] && [ -f "$INIT" ]; then
+	INIT_SRC="$INIT"
+	say "مش قادر أنزّل hotspotd.init — هستخدم النسخة المسطبة على الراوتر"
+fi
 
 # ---------- 2) openNDS
 if ! command -v ndsctl >/dev/null 2>&1 && [ ! -x /usr/sbin/ndsctl ]; then
@@ -457,8 +476,8 @@ chmod 600 "$CONF"
 printf '%s' "$TOKEN" > "$DIR/token"
 chmod 600 "$DIR/token"
 
-if [ -n "$INIT_SRC" ]; then
-	install -m 0755 "$INIT_SRC" "$INIT"
+if [ -n "$INIT_SRC" ] && [ "$INIT_SRC" != "$INIT" ]; then
+	put 0755 "$INIT_SRC" "$INIT"
 	case "$INIT_SRC" in /tmp/*) rm -f "$INIT_SRC" ;; esac
 else
 	warn "ملف التشغيل مش جنب السكربت ولا نزل من GitHub — بنكتبه من الأول"
@@ -615,7 +634,9 @@ for c in /usr/lib/opennds/binauth_log.sh /usr/lib/opennds/binauth_log; do
 		break
 	fi
 done
-install -m 0755 "$BINAUTH_SRC" "$DIR/binauth.sh"
+if [ "$BINAUTH_SRC" != "$DIR/binauth.sh" ]; then
+	put 0755 "$BINAUTH_SRC" "$DIR/binauth.sh"
+fi
 case "$BINAUTH_SRC" in /tmp/*) rm -f "$BINAUTH_SRC" ;; esac
 BINAUTH_INFO="$(binauth_place "$DIR/binauth.sh" "")"
 BINAUTH_VER="${BINAUTH_INFO%% *}"

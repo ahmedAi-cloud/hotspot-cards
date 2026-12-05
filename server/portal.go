@@ -169,6 +169,29 @@ func fillTemplate(tpl string, vars map[string]string) string {
 	return tpl
 }
 
+// fillRows: بيدوّر على {{#rows}}...{{/rows}} في التصميم المخصص، ولو لقاها بيكرر
+// اللي جواها لكل باقة (بمتغيرات name/speed/data/days/price) بدل صف الجدول الثابت
+// اللي السيرفر بيولده — عشان المستخدم يقدر يغيّر أعمدة الجدول بملف بس، من غير
+// ما يحتاج تحديث للبرنامج نفسه (زي تخصيص بوابة MikroTik).
+func fillRows(tpl string, rowVars []map[string]string) (string, bool) {
+	const start, end = "{{#rows}}", "{{/rows}}"
+	si := strings.Index(tpl, start)
+	if si < 0 {
+		return tpl, false
+	}
+	ei := strings.Index(tpl[si+len(start):], end)
+	if ei < 0 {
+		return tpl, false
+	}
+	ei += si + len(start)
+	rowTpl := tpl[si+len(start) : ei]
+	var out strings.Builder
+	for _, rv := range rowVars {
+		out.WriteString(fillTemplate(rowTpl, rv))
+	}
+	return tpl[:si] + out.String() + tpl[ei+len(end):], true
+}
+
 func mbps(kbps int) string {
 	if kbps <= 0 {
 		return "بدون حد"
@@ -399,6 +422,7 @@ func (s *Server) portalStatus(st Settings, info fasInfo, sess *Session, c *Card,
 
 func (s *Server) portalPrices(st Settings) string {
 	var rows strings.Builder
+	rowVars := make([]map[string]string, 0)
 	for _, p := range s.store.Profiles() {
 		data := "بدون حد"
 		if p.DataMB > 0 {
@@ -412,8 +436,16 @@ func (s *Server) portalPrices(st Settings) string {
 		if p.Price > 0 {
 			price = strconv.FormatFloat(p.Price, 'f', 0, 64) + " جنيه"
 		}
+		rv := map[string]string{
+			"name":  html.EscapeString(p.Name),
+			"speed": html.EscapeString(mbps(p.DownKbps) + " / " + mbps(p.UpKbps)),
+			"data":  html.EscapeString(data),
+			"days":  html.EscapeString(days),
+			"price": html.EscapeString(price),
+		}
+		rowVars = append(rowVars, rv)
 		fmt.Fprintf(&rows, `<tr><td><span class="badge">%s</span></td><td>%s</td><td><span class="price-cell">%s</span></td></tr>`,
-			html.EscapeString(days), html.EscapeString(data), html.EscapeString(price))
+			rv["days"], rv["data"], rv["price"])
 	}
 	vars := map[string]string{
 		"net":   html.EscapeString(st.NetName),
@@ -423,6 +455,9 @@ func (s *Server) portalPrices(st Settings) string {
 		"wa":    waButton(st.Phone, "عايز باقة حسب طلبك؟ كلّمنا"),
 	}
 	if tpl := strings.TrimSpace(st.PortalPrices); tpl != "" {
+		if out, ok := fillRows(tpl, rowVars); ok {
+			tpl = out
+		}
 		return fillTemplate(tpl, vars)
 	}
 	var b strings.Builder
@@ -437,6 +472,27 @@ func (s *Server) portalPrices(st Settings) string {
 	if st.Phone != "" {
 		fmt.Fprintf(&b, `<div class="note">للاشتراك أو الاستفسار: %s</div>`, vars["phone"])
 	}
+	b.WriteString(`</div>`)
+	b.WriteString(portalFoot())
+	return b.String()
+}
+
+// pricesStarterTemplate: نسخة قابلة للتعديل من صفحة الأسعار الافتراضية — بمتغيرات
+// {{net}}/{{phone}}/{{wa}} وصف واحد متكرر بين {{#rows}}..{{/rows}} لكل باقة
+// (name/speed/data/days/price). دي اللي بتترجع لما المستخدم يدوس «انسخ الافتراضي»
+// في محرر تصميم البوابة، عشان يقدر يغيّر أعمدة الجدول بنفسه من الملف وبس —
+// من غير ما يحتاج تحديث للبرنامج، زي تخصيص بوابة MikroTik بملف.
+func pricesStarterTemplate() string {
+	var b strings.Builder
+	b.WriteString(portalHead("{{net}}"))
+	b.WriteString(portalTop("{{net}}", "أسعار الاشتراك"))
+	b.WriteString(`<div class="panel"><h2>الباقات</h2><table>
+<tr><th>المدة</th><th>الحجم</th><th>السعر</th></tr>
+{{#rows}}<tr><td><span class="badge">{{days}}</span></td><td>{{data}}</td><td><span class="price-cell">{{price}}</span></td></tr>{{/rows}}
+</table>`)
+	b.WriteString(`<button class="back" type="button" onclick="location.href='/fas'">رجوع للدخول</button>`)
+	b.WriteString(`{{wa}}`)
+	b.WriteString(`<div class="note">للاشتراك أو الاستفسار: {{phone}}</div>`)
 	b.WriteString(`</div>`)
 	b.WriteString(portalFoot())
 	return b.String()

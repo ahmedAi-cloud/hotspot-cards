@@ -370,6 +370,10 @@ var portalVars = []string{
 	"code", "profile", "usage", "msg", "extra", "rows", "back", "wa",
 }
 
+// rowVars: المتغيرات المتاحة جوه {{#rows}}..{{/rows}} في صفحة الأسعار بس —
+// كل باقة بتتكرر بيها الشريحة دي. راجع fillRows في portal.go.
+var rowVars = []string{"name", "speed", "data", "days", "price"}
+
 func (s *Server) handlePortalGet(w http.ResponseWriter, r *http.Request) {
 	st := s.store.Settings()
 	sample := Settings{NetName: st.NetName, Phone: st.Phone, Note: st.Note}
@@ -384,9 +388,10 @@ func (s *Server) handlePortalGet(w http.ResponseWriter, r *http.Request) {
 		"defaults": map[string]string{
 			"login":  s.portalLogin(blank, info, "tid-sample", ""),
 			"status": s.portalStatus(blank, info, sess, card, &prof, "الكارت شغال", ""),
-			"prices": s.portalPrices(blank),
+			"prices": pricesStarterTemplate(),
 		},
-		"vars": portalVars,
+		"vars":    portalVars,
+		"rowVars": rowVars,
 	})
 }
 

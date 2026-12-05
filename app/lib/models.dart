@@ -330,8 +330,9 @@ class PortalDesign {
   final String defStatus;
   final String defPrices;
   final List<String> vars;
+  final List<String> rowVars;
   const PortalDesign(this.login, this.status, this.prices, this.defLogin, this.defStatus,
-      this.defPrices, this.vars);
+      this.defPrices, this.vars, this.rowVars);
 }
 
 /// ميجا → كيلوبت/ث (1024 كيلو = 1 ميجا)

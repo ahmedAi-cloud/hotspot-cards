@@ -96,6 +96,44 @@ func TestPortalPages(t *testing.T) {
 	}
 }
 
+// صفحة الأسعار مع تصميم مخصص فيه {{#rows}}..{{/rows}} — لازم يتحكم في أعمدة
+// الجدول بنفسه من غير ما يحتاج تحديث للبرنامج (زي ملف بوابة MikroTik).
+func TestPortalPricesCustomRowTemplate(t *testing.T) {
+	srv, _, _, _ := portalFixture(t)
+	st := srv.store.Settings()
+	st.PortalPrices = `<html><body><table>` +
+		`{{#rows}}<tr><td>{{name}}</td><td>{{speed}}</td><td>{{days}}</td></tr>{{/rows}}` +
+		`</table>{{wa}}</body></html>`
+
+	out := srv.portalPrices(st)
+	for _, want := range []string{"باقة 10 جيجا", "4 ميجا", "30 يوم"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("التصميم المخصص بـ{{#rows}} ناقص %q: %s", want, out)
+		}
+	}
+	if strings.Contains(out, "{{#rows}}") || strings.Contains(out, "{{/rows}}") || strings.Contains(out, "{{name}}") {
+		t.Fatalf("علامات {{#rows}} لازم تتشال بعد الاستبدال: %s", out)
+	}
+
+	// تصميم مخصص قديم من غير {{#rows}} لازم يفضل شغال بصف السيرفر الجاهز
+	st.PortalPrices = `<html><body><table>{{rows}}</table></body></html>`
+	old := srv.portalPrices(st)
+	if !strings.Contains(old, "30 يوم") {
+		t.Fatalf("التصميم القديم من غير {{#rows}} المفروض يشتغل بصف السيرفر: %s", old)
+	}
+
+	// النسخة الافتراضية القابلة للنسخ لازم تحتوي على {{#rows}} وتتبدل صح لما تتحفظ
+	starter := pricesStarterTemplate()
+	if !strings.Contains(starter, "{{#rows}}") || !strings.Contains(starter, "{{/rows}}") {
+		t.Fatalf("pricesStarterTemplate لازم يحتوي على {{#rows}}..{{/rows}}: %s", starter)
+	}
+	st.PortalPrices = starter
+	rendered := srv.portalPrices(st)
+	if !strings.Contains(rendered, "30 يوم") || strings.Contains(rendered, "{{#rows}}") {
+		t.Fatalf("النسخة الافتراضية المنسوخة لازم تترندر صح: %s", rendered)
+	}
+}
+
 func TestPortalStatusRoute(t *testing.T) {
 	srv, _, _, code := portalFixture(t)
 	info := fasInfo{ClientIP: "192.168.1.50", ClientMAC: "AA:BB:CC:DD:EE:02"}

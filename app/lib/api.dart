@@ -303,6 +303,7 @@ class Api {
       (defs['status'] ?? '').toString(),
       (defs['prices'] ?? '').toString(),
       ((d['vars'] as List?) ?? []).map((e) => e.toString()).toList(),
+      ((d['rowVars'] as List?) ?? []).map((e) => e.toString()).toList(),
     );
   }
 

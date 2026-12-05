@@ -197,6 +197,21 @@ class _PortalScreenState extends State<PortalScreen> {
                       child: Text('{{$v}}',
                           style: const TextStyle(fontFamily: 'Consolas', fontSize: 12.5)),
                     )),
+                if (_page == 2) ...[
+                  const SizedBox(height: 14),
+                  const Text(
+                    'عشان تتحكم في أعمدة جدول الباقات بنفسك (تزود/تشيل عمود) من غير ما '
+                    'تحتاج تحديث للبرنامج: حط صف الجدول مرة واحدة بين {{#rows}} و{{/rows}}، '
+                    'وهو هيتكرر لكل باقة بالمتغيرات دي:',
+                    style: TextStyle(fontSize: 12.5),
+                  ),
+                  const SizedBox(height: 6),
+                  ...d.rowVars.map((v) => Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 2),
+                        child: Text('{{$v}}',
+                            style: const TextStyle(fontFamily: 'Consolas', fontSize: 12.5)),
+                      )),
+                ],
                 const SizedBox(height: 10),
                 const Text(
                   'مهم: صفحة الدخول لازم يكون فيها فورم بيروح على /login وفيه حقل اسمه code.',

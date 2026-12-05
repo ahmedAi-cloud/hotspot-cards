@@ -124,9 +124,11 @@ class _FilesScreenState extends State<FilesScreen> {
       }
       setState(() => _loading = true);
       await widget.api.uploadFile(dir, name, bytes);
+      if (!mounted) return;
       widget.toast('اترفع: $name (${humanBytes(bytes.length)})');
       await _load(dir);
     } catch (e) {
+      if (!mounted) return;
       setState(() => _loading = false);
       widget.toast('الرفع فشل: $e', error: true);
     }

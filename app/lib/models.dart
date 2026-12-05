@@ -202,6 +202,7 @@ class HotspotSettings {
       phone: (j['phone'] ?? '').toString(),
       note: (j['note'] ?? '').toString(),
       cardTemplate: (t >= 1 && t <= 3) ? t : 3,
+      execDisabled: j['exec_disabled'] == true,
     );
   }
 

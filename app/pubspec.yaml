@@ -1,7 +1,7 @@
 name: hotspot_manager
 description: مدير كروت الواي فاي — واجهة ويندوز لخدمة الكروت على OpenWrt
 publish_to: none
-version: 1.0.25+26
+version: 1.0.26+27
 
 environment:
   sdk: ">=3.4.0 <4.0.0"
@@ -18,6 +18,12 @@ dependencies:
 dev_dependencies:
   flutter_test:
     sdk: flutter
+
+# pub بيختار أحيانًا نسخة archive أقدم من اللي محتاجاها image (بتكسر compile)؛
+# بنثبّت زوج متوافق معروف شغال بدل ما نسيب pub يختار تلقائي.
+dependency_overrides:
+  archive: ^4.7.1
+  image: ^4.13.1
 
 flutter:
   uses-material-design: true

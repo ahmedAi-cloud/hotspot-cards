@@ -357,6 +357,7 @@ class _ShellState extends State<Shell> {
   Stats _stats = const Stats();
   bool _online = false;
   Timer? _timer;
+  final _vouchersKey = GlobalKey<_VouchersScreenState>();
 
   static const _tabs = [
     'المتصلين',
@@ -395,6 +396,13 @@ class _ShellState extends State<Shell> {
       if (!mounted) return;
       setState(() => _online = false);
     }
+  }
+
+  /// بيتنده لما البروفايلات تتغيّر (إضافة/تعديل/حذف) عشان تاب "توليد كروت"
+  /// يحدّث قايمته هو كمان، مش بس بعد إعادة فتح البرنامج.
+  void _onProfilesChanged() {
+    _refreshStats();
+    _vouchersKey.currentState?._loadProfiles();
   }
 
   Future<void> _showHealth() async {
@@ -486,8 +494,8 @@ class _ShellState extends State<Shell> {
               children: [
                 ActiveScreen(api: _api, toast: _toast, onChanged: _refreshStats),
                 CardsScreen(api: _api, toast: _toast, onChanged: _refreshStats),
-                ProfilesScreen(api: _api, toast: _toast, onChanged: _refreshStats),
-                VouchersScreen(api: _api, toast: _toast, onChanged: _refreshStats),
+                ProfilesScreen(api: _api, toast: _toast, onChanged: _onProfilesChanged),
+                VouchersScreen(key: _vouchersKey, api: _api, toast: _toast, onChanged: _refreshStats),
                 PortalScreen(api: _api, toast: _toast),
                 ReportsScreen(api: _api, toast: _toast),
                 FilesScreen(api: _api, toast: _toast),
@@ -1381,6 +1389,14 @@ class _ProfileDialogState extends State<ProfileDialog> {
   late final TextEditingController _price;
   String? _err;
 
+  // بنسجّل النص الأصلي لحقول التحويل (ميجا/يوم) عشان لو المستخدم ماغيّرهوش
+  // نرجّع القيمة الخام زي ما هي، بدل ما نعيد حسابها من نص متقرّب (toStringAsFixed)
+  // ونفقد دقة قيمة مش مضبوطة على يوم/ميجا بالظبط (مثلاً sessionMin=90).
+  String _initDown = '';
+  String _initUp = '';
+  String _initSession = '';
+  String _initUptime = '';
+
   @override
   void initState() {
     super.initState();
@@ -1394,6 +1410,10 @@ class _ProfileDialogState extends State<ProfileDialog> {
     _validity = TextEditingController(text: p == null ? '1' : '${p.validityDays}');
     _shared = TextEditingController(text: p == null ? '1' : '${p.sharedUsers}');
     _price = TextEditingController(text: p == null ? '0' : '${p.price}');
+    _initDown = _down.text;
+    _initUp = _up.text;
+    _initSession = _session.text;
+    _initUptime = _uptime.text;
   }
 
   @override
@@ -1412,6 +1432,16 @@ class _ProfileDialogState extends State<ProfileDialog> {
   double _mbps(TextEditingController c) =>
       double.tryParse(c.text.trim().replaceAll(',', '.')) ?? 0;
 
+  // بترجع رسالة خطأ لو النص مش رقم صحيح مقبول (فاضي = 0 مقبول)، وإلا null.
+  String? _badInt(TextEditingController c, String label) {
+    final t = c.text.trim();
+    if (t.isEmpty) return null;
+    final v = int.tryParse(t);
+    if (v == null) return '$label: اكتب رقم صحيح';
+    if (v < 0) return '$label: مش ممكن يكون بالسالب';
+    return null;
+  }
+
   void _save() {
     if (_name.text.trim().isEmpty) {
       setState(() => _err = 'اسم البروفايل مطلوب');
@@ -1425,13 +1455,27 @@ class _ProfileDialogState extends State<ProfileDialog> {
       setState(() => _err = 'السرعة مش ممكن تكون بالسالب');
       return;
     }
+    for (final f in [
+      (_data, 'حد البيانات'),
+      (_validity, 'الصلاحية'),
+      (_shared, 'عدد الأجهزة'),
+    ]) {
+      final err = _badInt(f.$1, f.$2);
+      if (err != null) {
+        setState(() => _err = err);
+        return;
+      }
+    }
+    final orig = widget.profile;
     final p = Profile(
-      id: widget.profile?.id ?? '',
+      id: orig?.id ?? '',
       name: _name.text.trim(),
-      downKbps: mbpsToKbps(_down.text),
-      upKbps: mbpsToKbps(_up.text),
-      sessionMin: daysToMin(_session.text),
-      uptimeMin: daysToMin(_uptime.text),
+      downKbps: (orig != null && _down.text == _initDown) ? orig.downKbps : mbpsToKbps(_down.text),
+      upKbps: (orig != null && _up.text == _initUp) ? orig.upKbps : mbpsToKbps(_up.text),
+      sessionMin:
+          (orig != null && _session.text == _initSession) ? orig.sessionMin : daysToMin(_session.text),
+      uptimeMin:
+          (orig != null && _uptime.text == _initUptime) ? orig.uptimeMin : daysToMin(_uptime.text),
       dataMb: _n(_data),
       validityDays: _n(_validity),
       sharedUsers: _n(_shared) <= 0 ? 1 : _n(_shared),
@@ -1518,7 +1562,7 @@ class _ProfileDialogState extends State<ProfileDialog> {
                   child: TextField(
                       controller: _shared,
                       keyboardType: TextInputType.number,
-                      decoration: _dec('عدد الأجهزة في نفس الوقت'),
+                      decoration: _dec('عدد الأجهزة في نفس الوقت (أقل حاجة 1)'),
                       textInputAction: TextInputAction.next)),
               const SizedBox(width: 10),
               Expanded(
@@ -1532,7 +1576,7 @@ class _ProfileDialogState extends State<ProfileDialog> {
             const SizedBox(height: 8),
             const Align(
               alignment: Alignment.centerRight,
-              child: Text('أي حد تسيبه 0 = بدون حد · اليوم = 24 ساعة',
+              child: Text('أي حد تانٍ تسيبه 0 = بدون حد · اليوم = 24 ساعة',
                   style: TextStyle(fontSize: 11.5, color: Colors.black45)),
             ),
             if (_err != null)
@@ -1592,7 +1636,12 @@ class _VouchersScreenState extends State<VouchersScreen> {
         _profiles = p;
         _saved = st;
         _template = st.cardTemplate;
-        _profileId ??= p.isNotEmpty ? p.first.profile.id : null;
+        // لو البروفايل المختار اتحذف (أو أول تحميل)، رجّع الاختيار لأول بروفايل متاح
+        // بدل ما يفضل مؤشر على بروفايل مش موجود (كان بيكسر الـ DropdownButton).
+        final stillExists = _profileId != null && p.any((e) => e.profile.id == _profileId);
+        if (!stillExists) {
+          _profileId = p.isNotEmpty ? p.first.profile.id : null;
+        }
       });
     } catch (e) {
       widget.toast(e.toString(), error: true);

@@ -213,14 +213,20 @@ class _PortalScreenState extends State<PortalScreen> {
     );
   }
 
-  void _preview() {
+  Future<void> _preview() async {
     var base = widget.api.base.trim();
     if (!base.startsWith('http')) base = 'http://$base';
     final url = '$base/fas';
-    if (Platform.isWindows) {
-      Process.start('cmd', ['/c', 'start', '', url]);
+    if (!Platform.isWindows) {
+      widget.toast('افتح الرابط ده يدوي: $url', error: true);
+      return;
     }
-    widget.toast('فتحت البوابة في المتصفح: $url');
+    try {
+      await Process.start('cmd', ['/c', 'start', '', url]);
+      widget.toast('فتحت البوابة في المتصفح: $url');
+    } catch (e) {
+      widget.toast('مش قادر أفتح المتصفح: $e', error: true);
+    }
   }
 
   @override

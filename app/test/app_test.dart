@@ -93,6 +93,14 @@ void main() {
     expect(HotspotSettings.fromJson({'card_template': 9}).cardTemplate, 3);
   });
 
+  test('settings round-trip exec_disabled (was always reset to false)', () {
+    const locked = HotspotSettings(execDisabled: true);
+    expect(HotspotSettings.fromJson(locked.toJson()).execDisabled, true);
+    const unlocked = HotspotSettings();
+    expect(HotspotSettings.fromJson(unlocked.toJson()).execDisabled, false);
+    expect(HotspotSettings.fromJson({}).execDisabled, false);
+  });
+
   test('mbps and days conversions', () {
     expect(mbpsToKbps('10'), 10240);
     expect(mbpsToKbps('2.5'), 2560);

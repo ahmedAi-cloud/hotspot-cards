@@ -58,11 +58,15 @@ func TestPortalPages(t *testing.T) {
 		}
 	}
 
+	// صفحة الأسعار بتعرض المدة والحجم والسعر بس — بدون اسم الباقة ولا السرعة
 	prices := srv.portalPrices(st)
-	for _, want := range []string{"باقة 10 جيجا", "4 ميجا", "2 ميجا", "10 جيجا", "30 يوم", "100 جنيه"} {
+	for _, want := range []string{"10.00 جيجا", "30 يوم", "100 جنيه", `class="badge"`, `class="price-cell"`} {
 		if !strings.Contains(prices, want) {
 			t.Fatalf("صفحة الأسعار ناقصة %q", want)
 		}
+	}
+	if strings.Contains(prices, "باقة 10 جيجا") || strings.Contains(prices, "4 ميجا") {
+		t.Fatalf("صفحة الأسعار لازم تبقى من غير اسم الباقة والسرعة: %s", prices)
 	}
 
 	// تصميم مخصص بياخد مكان الافتراضي

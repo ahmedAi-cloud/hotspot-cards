@@ -83,6 +83,9 @@ tr:last-child td{border-bottom:0}
 .wa{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:52px;margin-top:14px;
  border-radius:14px;background:linear-gradient(100deg,#2bd766,#179c46);color:#fff;font-weight:bold;
  font-size:15px;text-decoration:none}
+.badge{display:inline-block;padding:5px 14px;border-radius:999px;font-size:12.5px;font-weight:bold;
+ color:#fff;background:linear-gradient(100deg,#ff334b,#bd0028)}
+.price-cell{color:#ffd166;font-weight:bold}
 .meta{display:flex;flex-wrap:wrap;justify-content:space-between;direction:ltr;margin-top:14px;color:#5f6575;font-size:10.5px;font-family:Consolas,Menlo,monospace}
 </style>`
 
@@ -172,14 +175,6 @@ func mbps(kbps int) string {
 	}
 	v := math.Round(float64(kbps)/1024.0*10) / 10
 	return strconv.FormatFloat(v, 'f', -1, 64) + " ميجا"
-}
-
-// speedCell: السرعة بالميجا للتحميل والرفع في خانة واحدة.
-func speedCell(down, up int) string {
-	if down <= 0 && up <= 0 {
-		return "بدون حد"
-	}
-	return mbps(down) + " / " + mbps(up)
 }
 
 func daysLeft(c *Card, p *Profile, now int64) (int, bool) {
@@ -417,9 +412,8 @@ func (s *Server) portalPrices(st Settings) string {
 		if p.Price > 0 {
 			price = strconv.FormatFloat(p.Price, 'f', 0, 64) + " جنيه"
 		}
-		fmt.Fprintf(&rows, `<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>`,
-			html.EscapeString(p.Name), speedCell(p.DownKbps, p.UpKbps),
-			html.EscapeString(data), html.EscapeString(days), html.EscapeString(price))
+		fmt.Fprintf(&rows, `<tr><td><span class="badge">%s</span></td><td>%s</td><td><span class="price-cell">%s</span></td></tr>`,
+			html.EscapeString(days), html.EscapeString(data), html.EscapeString(price))
 	}
 	vars := map[string]string{
 		"net":   html.EscapeString(st.NetName),
@@ -435,7 +429,7 @@ func (s *Server) portalPrices(st Settings) string {
 	b.WriteString(portalHead(st.NetName))
 	b.WriteString(portalTop(st.NetName, "أسعار الاشتراك"))
 	b.WriteString(`<div class="panel"><h2>الباقات</h2><table>
-<tr><th>الباقة</th><th>السرعة</th><th>البيانات</th><th>المدة</th><th>السعر</th></tr>`)
+<tr><th>المدة</th><th>الحجم</th><th>السعر</th></tr>`)
 	b.WriteString(rows.String())
 	b.WriteString(`</table>`)
 	b.WriteString(`<button class="back" type="button" onclick="location.href='/fas'">رجوع للدخول</button>`)

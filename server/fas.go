@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"os/exec"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -221,7 +222,8 @@ func (s *Server) routesFAS(m *http.ServeMux) {
 // حقيقي (iOS/Android بيعيدوا المحاولة كام مرة) وبيقطع الفلود.
 const (
 	fasLimitMax    = 30
-	fasLimitWindow = 60 // ثانية
+	fasLimitWindow = 60  // ثانية
+	fasHitsMax     = 512 // سقف عدد الـIPs في خريطة الحد
 )
 
 // fasRateLimited: بيعدّ الطلبات ويقول هل نتخطى الحد. الـloopback دايمًا مسموح
@@ -250,11 +252,25 @@ func (s *Server) fasRateLimited(ip string) bool {
 		return true
 	}
 	s.fasHits[ip] = append(keep, now)
-	// الخريطة ماتكبرش: بنشيل الـIPs اللي خلص شباكها
-	if len(s.fasHits) > 512 {
+	// الخريطة ماتكبرش: بنشيل اللي خلص شباكه، ولو لسه فوق السقف (IPs كتير في نفس
+	// الدقيقة) بنشيل الأقدم آخر طلب لحد ما ترجع للسقف.
+	if len(s.fasHits) > fasHitsMax {
+		type ipLast struct {
+			ip   string
+			last int64
+		}
+		live := make([]ipLast, 0, len(s.fasHits))
 		for k, v := range s.fasHits {
 			if len(v) == 0 || now-v[len(v)-1] >= fasLimitWindow {
 				delete(s.fasHits, k)
+				continue
+			}
+			live = append(live, ipLast{k, v[len(v)-1]})
+		}
+		if len(s.fasHits) > fasHitsMax {
+			sort.Slice(live, func(i, j int) bool { return live[i].last < live[j].last })
+			for i := 0; i < len(live) && len(s.fasHits) > fasHitsMax; i++ {
+				delete(s.fasHits, live[i].ip)
 			}
 		}
 	}
@@ -263,16 +279,16 @@ func (s *Server) fasRateLimited(ip string) bool {
 
 const fasHead = `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>%s</title><style>
+<title>{{title}}</title><style>
 *{box-sizing:border-box}
-body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;background:linear-gradient(160deg,#0f3453,#0b63a8 55%%,#12a4b8);min-height:100vh;display:flex;align-items:center;justify-content:center;padding:18px}
-.card{background:#fff;border-radius:18px;padding:26px 22px;width:100%%;max-width:420px;box-shadow:0 18px 50px rgba(0,0,0,.28)}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;background:linear-gradient(160deg,#0f3453,#0b63a8 55%,#12a4b8);min-height:100vh;display:flex;align-items:center;justify-content:center;padding:18px}
+.card{background:#fff;border-radius:18px;padding:26px 22px;width:100%;max-width:420px;box-shadow:0 18px 50px rgba(0,0,0,.28)}
 h1{font-size:20px;margin:0 0 4px;color:#123}
 p.sub{margin:0 0 18px;color:#5b7183;font-size:13.5px}
 label{display:block;font-size:13px;color:#41586b;margin-bottom:6px}
-input[type=text]{width:100%%;padding:14px 12px;font-size:20px;letter-spacing:2px;text-align:center;border:2px solid #cfdae5;border-radius:12px;font-family:ui-monospace,Menlo,Consolas,monospace;text-transform:uppercase}
+input[type=text]{width:100%;padding:14px 12px;font-size:20px;letter-spacing:2px;text-align:center;border:2px solid #cfdae5;border-radius:12px;font-family:ui-monospace,Menlo,Consolas,monospace;text-transform:uppercase}
 input[type=text]:focus{outline:none;border-color:#0b63a8}
-button{width:100%%;margin-top:14px;padding:14px;font-size:16px;font-weight:700;color:#fff;background:#0b63a8;border:0;border-radius:12px}
+button{width:100%;margin-top:14px;padding:14px;font-size:16px;font-weight:700;color:#fff;background:#0b63a8;border:0;border-radius:12px}
 button:active{background:#08507f}
 .err{background:#fdeceb;color:#a12b21;border-radius:10px;padding:10px 12px;font-size:13.5px;margin-bottom:14px}
 .ok{background:#e7f8ee;color:#177a45;border-radius:10px;padding:10px 12px;font-size:13.5px;margin-bottom:14px}
@@ -282,20 +298,36 @@ button:active{background:#08507f}
 
 func pageEnd() string { return `</div></body></html>` }
 
+// fasPage: بتبني صفحة كاملة من العنوان + نص الرسالة. قبل كده كنا بنعمل
+// Fprintf على fasHead وهو فيه %s للعنوان و%s تاني للحقل، فكان العنوان بياخد
+// اسم الشبكة والـh1 بياخد %!s(MISSING) — وظهر في v1.0.19-21 في 3 صفحات.
+// دلوقتي fasHead مش format string خالص ({{title}})، والاستبدال بـReplace.
+func fasPage(net, body string) string {
+	head := strings.Replace(fasHead, "{{title}}", html.EscapeString(net), 1)
+	body = strings.ReplaceAll(body, "{{net}}", html.EscapeString(net))
+	return head + body + pageEnd()
+}
+
 func (s *Server) handleFASGet(w http.ResponseWriter, r *http.Request) {
 	if s.fasRateLimited(remoteHost(r.RemoteAddr)) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.WriteHeader(http.StatusTooManyRequests)
-		fmt.Fprintf(w, fasHead+"<h1>%s</h1><div class=\"err\">طلبات كتير على الصفحة. استنى دقيقة وجرب تاني.</div>"+pageEnd(),
-			html.EscapeString(s.store.Settings().NetName))
+		// صفحة مسدودة: لينك «جرّب تاني» + refresh تلقائي بعد 30 ثانية، عشان
+		// iOS ماعندهوش زرار reload و«Cancel» بيقطع الواي فاي.
+		_, _ = w.Write([]byte(fasPage(s.store.Settings().NetName,
+			`<meta http-equiv="refresh" content="30">`+
+				`<h1>{{net}}</h1><div class="err">طلبات كتير على الصفحة. استنى دقيقة وجرب تاني.</div>`+
+				`<button type="button" onclick="location.reload()">جرّب تاني</button>`+
+				`<div class="note">الصفحة هتحدّث لوحدها بعد 30 ثانية.</div>`)))
 		return
 	}
 	st := s.store.Settings()
 	info := parseFAS(r.URL.Query().Get("fas"))
 	if info.ClientMAC == "" {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		fmt.Fprintf(w, fasHead+"<h1>%s</h1><p class=\"sub\">افتح الصفحة من الشبكة بعد ما تتوصل بالواي فاي.</p>"+pageEnd(),
-			html.EscapeString(st.NetName))
+		_, _ = w.Write([]byte(fasPage(st.NetName,
+			`<h1>{{net}}</h1><p class="sub">افتح الصفحة من الشبكة بعد ما تتوصل بالواي فاي.</p>`+
+				`<button type="button" onclick="location.reload()">جرّب تاني</button>`)))
 		return
 	}
 	// لازم الجهاز اللي بيطلب الصفحة يكون هو صاحب الـ IP في جدول الجيران
@@ -315,8 +347,9 @@ func (s *Server) handleFASGet(w http.ResponseWriter, r *http.Request) {
 func (s *Server) renderBlocked(w http.ResponseWriter, st Settings) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusForbidden)
-	fmt.Fprintf(w, fasHead+"<h1>%s</h1><div class=\"err\">الصفحة دي لازم تتفتح من الجهاز نفسه بعد ما تتوصل بالواي فاي. اقفل الصفحة وافتحها تاني.</div>"+pageEnd(),
-		html.EscapeString(st.NetName))
+	_, _ = w.Write([]byte(fasPage(st.NetName,
+		`<h1>{{net}}</h1><div class="err">الصفحة دي لازم تتفتح من الجهاز نفسه بعد ما تتوصل بالواي فاي. اقفل الصفحة وافتحها تاني.</div>`+
+			`<button type="button" onclick="location.reload()">جرّب تاني</button>`)))
 }
 
 func (s *Server) renderForm(w http.ResponseWriter, st Settings, info fasInfo, tid, errMsg string) {

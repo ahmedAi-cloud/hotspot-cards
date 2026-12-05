@@ -1,9 +1,19 @@
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 
 import 'api.dart';
 import 'models.dart';
+
+/// بتحط CSS جوه الصفحة: في <style> قبل </head>، ولو مفيش head في الآخر.
+String wrapCssIntoPage(String page, String css) {
+  final block = '<style>\n$css\n</style>';
+  final i = page.toLowerCase().lastIndexOf('</head>');
+  if (i >= 0) return page.substring(0, i) + block + page.substring(i);
+  return '$page\n$block';
+}
 
 class PortalScreen extends StatefulWidget {
   final Api api;
@@ -124,6 +134,45 @@ class _PortalScreenState extends State<PortalScreen> {
     widget.toast('نسخت التصميم الافتراضي — عدّل براحتك واحفظ');
   }
 
+  /// رفع ملف تصميم: HTML بياخد مكان الصفحة، وCSS بيتحط جوه <style> في نفس الصفحة.
+  /// مش بنحفظ تلقائي — المستخدم بيراجع وبعدين يدوس «حفظ وتطبيق».
+  Future<void> _pickFile() async {
+    // .txt كمان: واتساب مايبعتش .html، فالتصميم ممكن يوصل كملف نصي.
+    const group = XTypeGroup(label: 'HTML أو CSS', extensions: ['html', 'htm', 'css', 'txt']);
+    XFile? file;
+    try {
+      file = await openFile(acceptedTypeGroups: const [group]);
+    } catch (e) {
+      widget.toast('مش قادر أفتح نافذة الملفات: $e', error: true);
+      return;
+    }
+    if (file == null) return;
+    String text;
+    try {
+      final bytes = await file.readAsBytes();
+      text = utf8.decode(bytes, allowMalformed: true);
+    } catch (e) {
+      widget.toast('مش قادر أقرا الملف: $e', error: true);
+      return;
+    }
+    final name = file.name.toLowerCase();
+    if (text.trim().isEmpty) {
+      widget.toast('الملف فاضي', error: true);
+      return;
+    }
+    setState(() {
+      if (name.endsWith('.css')) {
+        _editor.text = wrapCssIntoPage(_editor.text, text);
+      } else {
+        // .html و.htm و.txt كلهم محتوى صفحة
+        _editor.text = text;
+      }
+    });
+    widget.toast(name.endsWith('.css')
+        ? 'الـCSS اتحط جوه الصفحة — راجعه وبعدين «حفظ وتطبيق»'
+        : 'الملف اتحط في المحرر — راجعه وبعدين «حفظ وتطبيق»');
+  }
+
   void _showVars() {
     final d = _design;
     if (d == null) return;
@@ -189,47 +238,50 @@ class _PortalScreenState extends State<PortalScreen> {
     return Padding(
       padding: const EdgeInsets.all(14),
       child: Column(children: [
-        Row(children: [
-          ...List.generate(_pages.length, (i) {
-            final active = _page == i;
-            return Padding(
-              padding: const EdgeInsets.only(left: 6),
-              child: ChoiceChip(
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            ...List.generate(_pages.length, (i) {
+              return ChoiceChip(
                 label: Text(_pages[i]),
-                selected: active,
+                selected: _page == i,
                 onSelected: (_) => _switchPage(i),
-              ),
-            );
-          }),
-          const Spacer(),
-          TextButton.icon(
-            onPressed: _showVars,
-            icon: const Icon(Icons.help_outline, size: 16),
-            label: const Text('المتغيرات'),
-          ),
-          TextButton.icon(
-            onPressed: _copyDefault,
-            icon: const Icon(Icons.content_copy, size: 16),
-            label: const Text('انسخ الافتراضي'),
-          ),
-          TextButton.icon(
-            onPressed: _preview,
-            icon: const Icon(Icons.open_in_browser, size: 16),
-            label: const Text('معاينة'),
-          ),
-          const SizedBox(width: 6),
-          OutlinedButton.icon(
-            onPressed: _reset,
-            icon: const Icon(Icons.restore, size: 16),
-            label: const Text('الافتراضي'),
-          ),
-          const SizedBox(width: 6),
-          FilledButton.icon(
-            onPressed: _save,
-            icon: const Icon(Icons.save_outlined, size: 16),
-            label: const Text('حفظ وتطبيق'),
-          ),
-        ]),
+              );
+            }),
+            TextButton.icon(
+              onPressed: _showVars,
+              icon: const Icon(Icons.help_outline, size: 16),
+              label: const Text('المتغيرات'),
+            ),
+            TextButton.icon(
+              onPressed: _copyDefault,
+              icon: const Icon(Icons.content_copy, size: 16),
+              label: const Text('انسخ الافتراضي'),
+            ),
+            TextButton.icon(
+              onPressed: _pickFile,
+              icon: const Icon(Icons.upload_file, size: 16),
+              label: const Text('رفع ملف'),
+            ),
+            TextButton.icon(
+              onPressed: _preview,
+              icon: const Icon(Icons.open_in_browser, size: 16),
+              label: const Text('معاينة'),
+            ),
+            OutlinedButton.icon(
+              onPressed: _reset,
+              icon: const Icon(Icons.restore, size: 16),
+              label: const Text('الافتراضي'),
+            ),
+            FilledButton.icon(
+              onPressed: _save,
+              icon: const Icon(Icons.save_outlined, size: 16),
+              label: const Text('حفظ وتطبيق'),
+            ),
+          ],
+        ),
         const SizedBox(height: 10),
         Container(
           width: double.infinity,

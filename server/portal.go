@@ -200,6 +200,20 @@ func mbps(kbps int) string {
 	return strconv.FormatFloat(v, 'f', -1, 64) + " ميجا"
 }
 
+// roundedGB: حجم الباقة في صفحة الأسعار لأقرب رقم صحيح بالجيجا (2000 ميجا بتبقى
+// "2 جيجا" مش "1.95 جيجا") — عشان الرقم يبقى الرقم اللي البايع قصده، مش الناتج
+// الدقيق لتحويل الميجا. صفحة الاستهلاك (usageHTML) لسه بتستخدم humanBytes
+// العادية لأن المتبقي/المستهلك محتاج يبقى بالظبط مش مقرّب.
+func roundedGB(mb int) string {
+	if mb <= 0 {
+		return "بدون حد"
+	}
+	if mb >= 1024 {
+		return strconv.Itoa(int(math.Round(float64(mb)/1024.0))) + " جيجا"
+	}
+	return strconv.Itoa(mb) + " ميجا"
+}
+
 func daysLeft(c *Card, p *Profile, now int64) (int, bool) {
 	if p.ValidityDays <= 0 || c.FirstUsed <= 0 {
 		return 0, false
@@ -426,7 +440,7 @@ func (s *Server) portalPrices(st Settings) string {
 	for _, p := range s.store.Profiles() {
 		data := "بدون حد"
 		if p.DataMB > 0 {
-			data = humanBytes(int64(p.DataMB) * 1024 * 1024)
+			data = roundedGB(p.DataMB)
 		}
 		days := "بدون حد"
 		if p.ValidityDays > 0 {

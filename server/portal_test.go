@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -60,7 +61,7 @@ func TestPortalPages(t *testing.T) {
 
 	// صفحة الأسعار بتعرض المدة والحجم والسعر بس — بدون اسم الباقة ولا السرعة
 	prices := srv.portalPrices(st)
-	for _, want := range []string{"10.00 جيجا", "30 يوم", "100 جنيه", `class="badge"`, `class="price-cell"`} {
+	for _, want := range []string{"10 جيجا", "30 يوم", "100 جنيه", `class="badge"`, `class="price-cell"`} {
 		if !strings.Contains(prices, want) {
 			t.Fatalf("صفحة الأسعار ناقصة %q", want)
 		}
@@ -131,6 +132,28 @@ func TestPortalPricesCustomRowTemplate(t *testing.T) {
 	rendered := srv.portalPrices(st)
 	if !strings.Contains(rendered, "30 يوم") || strings.Contains(rendered, "{{#rows}}") {
 		t.Fatalf("النسخة الافتراضية المنسوخة لازم تترندر صح: %s", rendered)
+	}
+}
+
+// حجم الباقة في صفحة الأسعار لازم يبقى لأقرب رقم صحيح بالجيجا — 2000 ميجا
+// المفروض تظهر "2 جيجا" مش "1.95 جيجا"، عشان الرقم يبقى اللي البايع قصده.
+func TestPortalPricesRoundsGB(t *testing.T) {
+	srv := testServer(t)
+	for _, mb := range []int{1000, 2000, 10000, 20000} {
+		if _, err := srv.store.UpsertProfile(Profile{
+			Name: fmt.Sprintf("باقة %d", mb), DownKbps: 1024, UpKbps: 512, DataMB: mb, ValidityDays: 1, Price: 5,
+		}); err != nil {
+			t.Fatalf("profile %d: %v", mb, err)
+		}
+	}
+	out := srv.portalPrices(srv.store.Settings())
+	for _, want := range []string{"1000 ميجا", "2 جيجا", "10 جيجا", "20 جيجا"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("صفحة الأسعار ناقصة %q (المفروض تقريب لأقرب جيجا): %s", want, out)
+		}
+	}
+	if strings.Contains(out, "1.95 جيجا") || strings.Contains(out, "9.77 جيجا") || strings.Contains(out, "19.53 جيجا") {
+		t.Fatalf("صفحة الأسعار لازم تقرّب الجيجا مش تفضل بكسور: %s", out)
 	}
 }
 

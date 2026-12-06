@@ -278,11 +278,13 @@ def main():
         _bo, _po, to = fas_get(orphan_mac)
         fas_post(_bo, code4, to)
         time.sleep(18)  # poll = 5s (الحد الأدنى) × 3 دورات + هامش
-        before = calls().count("DEAUTH " + orphan_mac)
+        # ndsctl auth/deauth بتاخد الـMAC بحروف صغيرة، فبنقارن من غير حساسية لحالة الحروف
+        deauth_needle = ("deauth " + orphan_mac).lower()
+        before = calls().lower().count(deauth_needle)
         stub("addclient", orphan_mac)
         time.sleep(8)
         check("orphan client deauthed (race closed)",
-              calls().count("DEAUTH " + orphan_mac) > before, calls()[-200:])
+              calls().lower().count(deauth_needle) > before, calls()[-200:])
         st, r = api("/api/active")
         check("orphan mac not in active list",
               all(a["mac"] != orphan_mac for a in r["active"]), r["active"])

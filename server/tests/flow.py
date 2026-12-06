@@ -300,7 +300,8 @@ def main():
         code_fb = codes[5]
         page = login("AA:BB:CC:DD:EE:09", code_fb, gw=False)
         check("fallback login works", "تم الاتصال" in page, page[:150])
-        fb = [l for l in calls().splitlines() if l.startswith("AUTH") and "AA:BB:CC:DD:EE:09" in l]
+        # ndsctl auth/deauth بتاخد الـMAC بحروف صغيرة (openNDS بيتطابق كده بس)
+        fb = [l for l in calls().splitlines() if l.startswith("AUTH") and "aa:bb:cc:dd:ee:09" in l.lower()]
         check("ndsctl auth on the fallback path", len(fb) == 1, fb)
         parts = fb[0].split()
         check("fallback auth up=4096 down=10240", parts[3] == "4096" and parts[4] == "10240", parts)

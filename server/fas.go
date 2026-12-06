@@ -325,8 +325,11 @@ func (s *Server) handleFASGet(w http.ResponseWriter, r *http.Request) {
 	info := parseFAS(r.URL.Query().Get("fas"))
 	// زيارة يدوية من غير blob (مثلاً زرار «رجوع للدخول» في صفحة الأسعار/الحالة):
 	// نجيب الـMAC من جدول الجيران بتاع الراوتر زي ما بنعمل في /status، بدل ما نوقف الزائر
-	// على صفحة «افتح الصفحة من الشبكة» الميتة.
-	if info.ClientMAC == "" && s.neigh != nil {
+	// على صفحة «افتح الصفحة من الشبكة» الميتة. ومادام الزيارة دي يدوية (مش تحويل
+	// حقيقي من openNDS)، بنوديه لصفحة تسجيل الدخول على طول حتى لو عنده جلسة شغالة —
+	// هو ضغط «رجوع للدخول» بنفسه، يعني عايز الفورم مش رسالة «متصل بالفعل».
+	manual := info.ClientMAC == ""
+	if manual && s.neigh != nil {
 		if ip := remoteHost(r.RemoteAddr); ip != "" {
 			if mac, err := s.neigh(ip); err == nil && mac != "" {
 				info.ClientIP = ip
@@ -347,7 +350,7 @@ func (s *Server) handleFASGet(w http.ResponseWriter, r *http.Request) {
 		s.renderBlocked(w, st)
 		return
 	}
-	if sess, ok := s.store.ActiveSessionByMAC(info.ClientMAC); ok {
+	if sess, ok := s.store.ActiveSessionByMAC(info.ClientMAC); ok && !manual {
 		s.renderDone(w, st, info, sess.Code, "انت متصل بالفعل بالكارت "+sess.Code, "", "")
 		return
 	}

@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 )
 
 // الصفحات اللي بتطلع من غير فورم (429 / من غير blob / جهاز مش مطابق) كانت
@@ -82,6 +83,31 @@ func TestFASGetWithoutBlob(t *testing.T) {
 	}
 	if !strings.Contains(body, `name="code"`) {
 		t.Fatalf("المفروض يرجع صفحة الدخول الحقيقية: %s", body[:min(len(body), 400)])
+	}
+
+	// حتى لو عنده جلسة شغالة: زرار «رجوع للدخول» لازم يوديه لفورم الدخول،
+	// مش لرسالة «متصل بالفعل» — هو دوس الزرار عشان كده.
+	p, err := s.store.UpsertProfile(Profile{Name: "باقة", DownKbps: 1024, UpKbps: 512, DataMB: 1000, ValidityDays: 30, Price: 10})
+	if err != nil {
+		t.Fatalf("profile: %v", err)
+	}
+	codes, err := s.store.GenerateCards(p.ID, 1, "b", "")
+	if err != nil || len(codes) != 1 {
+		t.Fatalf("cards: %v", err)
+	}
+	if _, err := s.store.LoginCard(codes[0], mac, ip, time.Now().Unix()); err != nil {
+		t.Fatalf("login: %v", err)
+	}
+	rec2 := httptest.NewRecorder()
+	req2 := httptest.NewRequest("GET", "/fas", nil)
+	req2.RemoteAddr = ip + ":5555"
+	h(rec2, req2)
+	body2 := rec2.Body.String()
+	if strings.Contains(body2, "متصل بالفعل") {
+		t.Fatalf("زرار «رجوع للدخول» المفروض يوري فورم الدخول مش رسالة متصل بالفعل: %s", body2[:min(len(body2), 400)])
+	}
+	if !strings.Contains(body2, `name="code"`) {
+		t.Fatalf("المفروض فورم الدخول حتى مع جلسة شغالة: %s", body2[:min(len(body2), 400)])
 	}
 }
 

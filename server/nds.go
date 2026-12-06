@@ -47,8 +47,12 @@ func (n *NDS) run(args ...string) (string, error) {
 }
 
 // Auth authenticates a client. sessionMin 0 = unlimited, rates in kbps, quotas in kB.
+// ndsctl بتاع openNDS بيتطابق مع الـMAC بحروف صغيرة بس جوه جدول عملائه — لو
+// بعتناله الـMAC بحروف كبيرة (زي ما بنخزنه إحنا في الداتابيز) بيرجع
+// "Client ... not found" حتى لو العميل متصل فعلاً. فبنحول لحروف صغيرة هنا بس،
+// مكان واحد، قبل أي نداء فعلي لـndsctl auth/deauth.
 func (n *NDS) Auth(mac string, sessionMin, upKbps, downKbps int, upQuotaKB, downQuotaKB int64, custom string) error {
-	_, err := n.run("auth", mac,
+	_, err := n.run("auth", strings.ToLower(mac),
 		strconv.Itoa(sessionMin),
 		strconv.Itoa(upKbps),
 		strconv.Itoa(downKbps),
@@ -60,7 +64,7 @@ func (n *NDS) Auth(mac string, sessionMin, upKbps, downKbps int, upQuotaKB, down
 }
 
 func (n *NDS) Deauth(mac string) error {
-	_, err := n.run("deauth", mac)
+	_, err := n.run("deauth", strings.ToLower(mac))
 	return err
 }
 

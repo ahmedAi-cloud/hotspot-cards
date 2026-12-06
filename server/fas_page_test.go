@@ -56,6 +56,35 @@ func TestFASPlainPagesHaveNetworkName(t *testing.T) {
 	}
 }
 
+// زيارة يدوية لعنوان /fas من غير أي fas= في الرابط (زي ما بيحصل لما حد يدوس
+// زرار «رجوع للدخول» في صفحة الأسعار/الحالة، لأنه بيروح لـ/fas بدون البلوب):
+// لازم يلاقي الجهاز عن طريق جدول الجيران ويرجّع صفحة الدخول الحقيقية، مش
+// صفحة «افتح الصفحة من الشبكة» الميتة.
+func TestFASGetWithoutBlob(t *testing.T) {
+	s := testServer(t)
+	const mac = "AA:BB:CC:DD:EE:60"
+	const ip = "10.0.0.60"
+	s.neigh = func(q string) (string, error) {
+		if q == ip {
+			return mac, nil
+		}
+		return "", nil
+	}
+	h := noStore(s.handleFASGet)
+
+	req := httptest.NewRequest("GET", "/fas", nil)
+	req.RemoteAddr = ip + ":5555"
+	rec := httptest.NewRecorder()
+	h(rec, req)
+	body := rec.Body.String()
+	if strings.Contains(body, "افتح الصفحة من الشبكة") {
+		t.Fatalf("زيارة /fas من غير blob المفروض تلاقي الجهاز من جدول الجيران مش توقف: %s", body[:min(len(body), 400)])
+	}
+	if !strings.Contains(body, `name="code"`) {
+		t.Fatalf("المفروض يرجع صفحة الدخول الحقيقية: %s", body[:min(len(body), 400)])
+	}
+}
+
 // صفحة الـ429: نفس الاسم + زرار + refresh تلقائي (iOS مالوش زرار reload).
 func TestFAS429Page(t *testing.T) {
 	s := testServer(t)

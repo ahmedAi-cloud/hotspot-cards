@@ -323,6 +323,17 @@ func (s *Server) handleFASGet(w http.ResponseWriter, r *http.Request) {
 	}
 	st := s.store.Settings()
 	info := parseFAS(r.URL.Query().Get("fas"))
+	// زيارة يدوية من غير blob (مثلاً زرار «رجوع للدخول» في صفحة الأسعار/الحالة):
+	// نجيب الـMAC من جدول الجيران بتاع الراوتر زي ما بنعمل في /status، بدل ما نوقف الزائر
+	// على صفحة «افتح الصفحة من الشبكة» الميتة.
+	if info.ClientMAC == "" && s.neigh != nil {
+		if ip := remoteHost(r.RemoteAddr); ip != "" {
+			if mac, err := s.neigh(ip); err == nil && mac != "" {
+				info.ClientIP = ip
+				info.ClientMAC = mac
+			}
+		}
+	}
 	if info.ClientMAC == "" {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write([]byte(fasPage(st.NetName,

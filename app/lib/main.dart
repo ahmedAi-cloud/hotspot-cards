@@ -1001,6 +1001,22 @@ class _CardsScreenState extends State<CardsScreen> {
     }
   }
 
+  // تصدير الكروت اللي في الفلتر الحالي لملف CSV يفتح في Excel
+  Future<void> _export() async {
+    try {
+      final bytes = await widget.api.cardsCsv(q: _q.text.trim(), status: _status);
+      final dir = Platform.environment['USERPROFILE'] ?? Directory.current.path;
+      final now = DateTime.now();
+      final day = '${now.year}-${now.month.toString().padLeft(2, '0')}-'
+          '${now.day.toString().padLeft(2, '0')}';
+      final path = '$dir${Platform.pathSeparator}hotspot-cards-$day.csv';
+      await File(path).writeAsBytes(bytes);
+      widget.toast('الكروت اتحفظت: $path');
+    } catch (e) {
+      widget.toast('التصدير فشل: $e', error: true);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final filters = {'all': 'الكل', 'new': 'جديد', 'active': 'نشط', 'used': 'خلص', 'disabled': 'معطل'};
@@ -1042,6 +1058,12 @@ class _CardsScreenState extends State<CardsScreen> {
               onPressed: _disableExpired,
               icon: const Icon(Icons.auto_delete_outlined, size: 16),
               label: const Text('عطّل المنتهية', style: TextStyle(fontSize: 12.5)),
+            ),
+            const SizedBox(width: 10),
+            OutlinedButton.icon(
+              onPressed: _export,
+              icon: const Icon(Icons.grid_on, size: 16),
+              label: const Text('تصدير CSV', style: TextStyle(fontSize: 12.5)),
             ),
             const SizedBox(width: 10),
             _pager(),

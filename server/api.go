@@ -245,6 +245,7 @@ func (s *Server) routesAPI(m *http.ServeMux) {
 	m.HandleFunc("DELETE /api/cards/{code}", guard(s.handleCardDelete))
 
 	m.HandleFunc("GET /api/cards/batch/{batch}", guard(s.handleCardsByBatch))
+	m.HandleFunc("GET /api/cards.csv", guard(s.handleCardsCSV))
 
 	m.HandleFunc("GET /api/active", guard(s.handleActive))
 	m.HandleFunc("POST /api/active/{mac}/kick", guard(s.handleKick))

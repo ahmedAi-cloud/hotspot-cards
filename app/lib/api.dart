@@ -232,6 +232,17 @@ class Api {
     return res.bodyBytes;
   }
 
+  /// تصدير الكروت CSV (بنفس فلاتر التاب) — بيرجع البايتات زي ما هي عشان تتحفظ ملف
+  Future<List<int>> cardsCsv({String q = '', String status = 'all', String batch = ''}) async {
+    final uri = _uri('/api/cards.csv', {'q': q, 'status': status, 'batch': batch});
+    final res =
+        await http.get(uri, headers: {'X-Token': token}).timeout(const Duration(seconds: 60));
+    if (res.statusCode >= 400) {
+      throw ApiException('التصدير فشل (${res.statusCode})');
+    }
+    return res.bodyBytes;
+  }
+
   // ---------- الملفات ----------
 
   Future<FileListing> listFiles(String path) async {

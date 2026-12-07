@@ -15,6 +15,7 @@
 | POST | `/api/cards/batch` | توليد دفعة `{profile_id,count,batch,note}` |
 | POST | `/api/cards/import` | استيراد `{profile_id,codes:[],note}` |
 | GET | `/api/cards/batch/{batch}` | كل كروت دفعة (لإعادة الطبع من غير ما الأكواد تفضل في الذاكرة) |
+| GET | `/api/cards.csv?q=&status=&profile=&batch=&code=` | تصدير الكروت CSV بنفس فلاتر `/api/cards` — UTF-8 مع BOM، بيفتح في Excel |
 | GET | `/api/cards/{code}` | كارت واحد + جلساته (`card` كائن واحد مش مصفوفة) |
 | POST | `/api/cards/{code}/disable` | تعطيل |
 | POST | `/api/cards/{code}/enable` | تفعيل |

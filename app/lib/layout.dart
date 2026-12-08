@@ -10,5 +10,6 @@ bool isNarrow(BuildContext c) => MediaQuery.sizeOf(c).width < kNarrowWidth;
 /// عرض آمن للنوافذ: بيصغر على الشاشة الضيقة بدل ما يفيض بره الشاشة
 double dlgW(BuildContext c, double want) {
   final w = MediaQuery.sizeOf(c).width;
-  return math.min(want, w - 48);
+  // على الموبايل بنسيب هامش صغير (12) + padding النافذة (24×2)
+  return math.min(want, w - (isNarrow(c) ? 72 : 48));
 }

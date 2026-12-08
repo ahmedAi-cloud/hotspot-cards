@@ -125,6 +125,10 @@ class _HotspotAppState extends State<HotspotApp> {
       colorScheme: ColorScheme.fromSeed(seedColor: kBlue),
       scaffoldBackgroundColor: kBg,
       visualDensity: VisualDensity.compact,
+      // على الموبايل النوافذ بتاخد عرض الشاشة؛ على الويندوز الحجم لسه على المحتوى
+      dialogTheme: const DialogThemeData(
+        insetPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 24),
+      ),
     );
     return MaterialApp(
       scaffoldMessengerKey: _messenger,
@@ -358,6 +362,7 @@ class Shell extends StatefulWidget {
 class _ShellState extends State<Shell> {
   late Api _api = Api(base: widget.config.base, token: widget.config.token);
   int _tab = 0;
+  final _scaffoldKey = GlobalKey<ScaffoldState>();
   Stats _stats = const Stats();
   bool _online = false;
   Timer? _timer;
@@ -487,14 +492,21 @@ class _ShellState extends State<Shell> {
 
   @override
   Widget build(BuildContext context) {
+    final narrow = isNarrow(context);
     return Scaffold(
-      body: Column(
-        children: [
-          _header(),
-          _tabBar(),
-          Expanded(child: _body()),
-        ],
-      ),
+      key: _scaffoldKey,
+      // على الموبايل: قايمة جانبية + AppBar حقيقي، ومفيش شريط تابات
+      drawer: narrow ? _drawer() : null,
+      appBar: narrow ? _phoneAppBar() : null,
+      body: narrow
+          ? SafeArea(top: false, child: _body())
+          : Column(
+              children: [
+                _header(),
+                _tabBar(),
+                Expanded(child: _body()),
+              ],
+            ),
     );
   }
 
@@ -524,69 +536,248 @@ class _ShellState extends State<Shell> {
                 ),
               ],
             );
-    if (!isNarrow(context) || _tab == 0) return stack;
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: SizedBox(width: 900, child: stack),
+    return stack;
+  }
+
+  /// مؤشر الاتصال بالراوتر (نقطة + كلمة)، بيستخدم في الهيدر والـ AppBar
+  Widget _statusPill({bool withBase = false}) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+        decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: 0.12),
+          borderRadius: BorderRadius.circular(20),
+        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Container(
+            width: 8,
+            height: 8,
+            decoration: BoxDecoration(
+              color: _online ? const Color(0xFF3DDC84) : Colors.orangeAccent,
+              shape: BoxShape.circle,
+            ),
+          ),
+          const SizedBox(width: 7),
+          Text(_online ? 'متصل' : 'مش متصل',
+              style: const TextStyle(
+                  color: Color(0xFFD6E8F7), fontSize: 12, fontWeight: FontWeight.bold)),
+          if (withBase) ...[
+            const SizedBox(width: 6),
+            Text(widget.config.base,
+                style: const TextStyle(color: Color(0xFFB9D3E8), fontSize: 11.5)),
+          ],
+        ]),
+      );
+
+  /// AppBar حقيقي على الموبايل: بيفضل تحت شريط الحالة والنوتش
+  PreferredSizeWidget _phoneAppBar() => AppBar(
+        backgroundColor: const Color(0xFF16456E),
+        foregroundColor: Colors.white,
+        elevation: 0,
+        toolbarHeight: 54,
+        titleSpacing: 0,
+        flexibleSpace: Container(
+          decoration: const BoxDecoration(
+            gradient: LinearGradient(colors: [Color(0xFF16456E), Color(0xFF0F3453)]),
+          ),
+        ),
+        title: Text(_tabs[_tab],
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+                fontSize: 15, fontWeight: FontWeight.bold, color: Colors.white)),
+        actions: [
+          Center(child: _statusPill()),
+          const SizedBox(width: 8),
+          IconButton(
+            tooltip: 'دوّر على الراوتر في الشبكة (زي Winbox)',
+            onPressed: _findAndSwitch,
+            icon: const Icon(Icons.wifi_find, color: Colors.white, size: 19),
+          ),
+          IconButton(
+            tooltip: 'صحة الراوتر',
+            onPressed: _showHealth,
+            icon: const Icon(Icons.monitor_heart_outlined, color: Colors.white, size: 19),
+          ),
+          const SizedBox(width: 4),
+        ],
+      );
+
+  /// القايمة الجانبية على الموبايل: كل التابات + اللي شغال دلوقتي
+  Widget _drawer() {
+    const icons = [
+      Icons.wifi_tethering,
+      Icons.credit_card,
+      Icons.tune,
+      Icons.confirmation_number_outlined,
+      Icons.web_outlined,
+      Icons.insights_outlined,
+      Icons.folder_outlined,
+      Icons.terminal,
+      Icons.settings_outlined,
+    ];
+    return Drawer(
+      child: SafeArea(
+        child: Column(
+        children: [
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.fromLTRB(16, 20, 16, 16),
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(colors: [Color(0xFF16456E), Color(0xFF0F3453)]),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      width: 30,
+                      height: 30,
+                      decoration: BoxDecoration(
+                          color: const Color(0xFF2EA3FF),
+                          borderRadius: BorderRadius.circular(8)),
+                      alignment: Alignment.center,
+                      child: const Text('و',
+                          style: TextStyle(
+                              fontWeight: FontWeight.w900, color: Color(0xFF06243D))),
+                    ),
+                    const SizedBox(width: 10),
+                    const Expanded(
+                      child: Text('مدير كروت الواي فاي',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.bold,
+                              fontSize: 15)),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Container(
+                      width: 8,
+                      height: 8,
+                      decoration: BoxDecoration(
+                        color: _online ? const Color(0xFF3DDC84) : Colors.orangeAccent,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: 7),
+                    Text(_online ? 'متصل' : 'مش متصل',
+                        style: const TextStyle(
+                            color: Color(0xFFD6E8F7),
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold)),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(widget.config.base,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              color: Color(0xFFB9D3E8), fontSize: 11.5)),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: ListView(
+              padding: EdgeInsets.zero,
+              children: List.generate(_tabs.length, (i) {
+                final active = _tab == i;
+                return ListTile(
+                  selected: active,
+                  selectedTileColor: kBlue.withValues(alpha: 0.10),
+                  leading: Icon(icons[i],
+                      size: 20, color: active ? kBlue : const Color(0xFF40556B)),
+                  title: Text(_tabs[i],
+                      style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: active ? FontWeight.bold : FontWeight.w500,
+                          color: active ? kBlue : const Color(0xFF23384B))),
+                  trailing: active
+                      ? const Icon(Icons.check_circle, size: 18, color: kBlue)
+                      : null,
+                  onTap: () {
+                    _scaffoldKey.currentState?.closeDrawer();
+                    setState(() => _tab = i);
+                  },
+                );
+              }),
+            ),
+          ),
+        ],
+        ),
+      ),
     );
   }
 
   Widget _header() {
+    final narrow = isNarrow(context);
     return Container(
-      height: 58,
-      padding: const EdgeInsets.symmetric(horizontal: 16),
+      height: narrow ? 50 : 58,
+      padding: EdgeInsets.symmetric(horizontal: narrow ? 10 : 16),
       decoration: const BoxDecoration(
         gradient: LinearGradient(colors: [Color(0xFF16456E), Color(0xFF0F3453)]),
       ),
       child: Row(
         children: [
-          Container(
-            width: 30,
-            height: 30,
-            decoration: BoxDecoration(color: const Color(0xFF2EA3FF), borderRadius: BorderRadius.circular(8)),
-            alignment: Alignment.center,
-            child: const Text('و', style: TextStyle(fontWeight: FontWeight.w900, color: Color(0xFF06243D))),
-          ),
-          const SizedBox(width: 10),
-          const Text('مدير كروت الواي فاي',
-              style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 15)),
-          const SizedBox(width: 14),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-            decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(20),
-            ),
-            child: Row(children: [
-              Container(
-                width: 8,
-                height: 8,
-                decoration: BoxDecoration(
-                  color: _online ? const Color(0xFF3DDC84) : Colors.orangeAccent,
-                  shape: BoxShape.circle,
-                ),
+          if (narrow) ...[
+            InkWell(
+              onTap: () => _scaffoldKey.currentState?.openDrawer(),
+              borderRadius: BorderRadius.circular(8),
+              child: Container(
+                width: 34,
+                height: 34,
+                alignment: Alignment.center,
+                child: const Icon(Icons.menu, color: Colors.white, size: 22),
               ),
-              const SizedBox(width: 7),
-              Text(_online ? 'متصل' : 'مش متصل',
+            ),
+            const SizedBox(width: 6),
+          ] else ...[
+            Container(
+              width: 30,
+              height: 30,
+              decoration: BoxDecoration(color: const Color(0xFF2EA3FF), borderRadius: BorderRadius.circular(8)),
+              alignment: Alignment.center,
+              child: const Text('و', style: TextStyle(fontWeight: FontWeight.w900, color: Color(0xFF06243D))),
+            ),
+            const SizedBox(width: 10),
+          ],
+          if (narrow)
+            Expanded(
+              child: Text(_tabs[_tab],
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
-                      color: Color(0xFFD6E8F7), fontSize: 12, fontWeight: FontWeight.bold)),
-              if (!isNarrow(context)) ...[
-                const SizedBox(width: 6),
-                Text(widget.config.base,
-                    style: const TextStyle(color: Color(0xFFB9D3E8), fontSize: 11.5)),
-              ],
-            ]),
-          ),
-          const Spacer(),
+                      color: Colors.white,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 14)),
+            )
+          else
+            Text('مدير كروت الواي فاي',
+                style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 15)),
+          SizedBox(width: narrow ? 8 : 14),
+          _statusPill(withBase: !narrow),
+          if (!narrow) const Spacer(),
           IconButton(
             tooltip: 'دوّر على الراوتر في الشبكة (زي Winbox)',
             onPressed: _findAndSwitch,
+            padding: narrow ? EdgeInsets.zero : null,
+            constraints: narrow ? const BoxConstraints(minWidth: 34, minHeight: 34) : null,
             icon: const Icon(Icons.wifi_find, color: Colors.white, size: 18),
           ),
           const SizedBox(width: 4),
           IconButton(
             tooltip: 'صحة الراوتر',
             onPressed: _showHealth,
+            padding: narrow ? EdgeInsets.zero : null,
+            constraints: narrow ? const BoxConstraints(minWidth: 34, minHeight: 34) : null,
             icon: const Icon(Icons.monitor_heart_outlined, color: Colors.white, size: 18),
           ),
           const SizedBox(width: 4),
@@ -616,19 +807,15 @@ class _ShellState extends State<Shell> {
       );
 
   Widget _tabBar() {
-    return Container(
-      color: const Color(0xFFDBE2EA),
-      padding: const EdgeInsets.symmetric(horizontal: 12),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(
-        children: List.generate(_tabs.length, (i) {
+    final narrow = isNarrow(context);
+    final tabs = List.generate(_tabs.length, (i) {
           final active = _tab == i;
           return GestureDetector(
             onTap: () => setState(() => _tab = i),
             child: Container(
               margin: const EdgeInsets.only(top: 6, left: 3),
-              padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 10),
+              padding: EdgeInsets.symmetric(
+                  horizontal: narrow ? 10 : 22, vertical: narrow ? 8 : 10),
               decoration: BoxDecoration(
                 color: active ? Colors.white : const Color(0xFFCFD9E4),
                 borderRadius: const BorderRadius.vertical(top: Radius.circular(8)),
@@ -639,16 +826,23 @@ class _ShellState extends State<Shell> {
               child: Text(
                 _tabs[i],
                 style: TextStyle(
-                  fontSize: 13.5,
+                  fontSize: narrow ? 12.5 : 13.5,
                   fontWeight: FontWeight.bold,
                   color: active ? kBlue : const Color(0xFF40556B),
                 ),
               ),
             ),
           );
-        }),
-      ),
-      ),
+    });
+    return Container(
+      color: const Color(0xFFDBE2EA),
+      padding: EdgeInsets.symmetric(horizontal: narrow ? 6 : 12),
+      child: narrow
+          ? Wrap(spacing: 3, children: tabs)
+          : SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(children: tabs),
+            ),
     );
   }
 }
@@ -1118,7 +1312,9 @@ class _CardsScreenState extends State<CardsScreen> {
             child: Column(mainAxisSize: MainAxisSize.min, children: [
               DropdownButtonFormField<String>(
                 value: profileId,
-                decoration: _dec('الباقة اللي الكروت هتشتغل عليها'),
+                decoration: _dec(isNarrow(ctx)
+                    ? 'الباقة'
+                    : 'الباقة اللي الكروت هتشتغل عليها'),
                 items: profiles
                     .map((e) => DropdownMenuItem(
                           value: e.profile.id,
@@ -1175,9 +1371,162 @@ class _CardsScreenState extends State<CardsScreen> {
     }
   }
 
+  /// شاشة الموبايل: كل حاجة بعرض الشاشة، والكروت صفوف مش أعمدة
+  Widget _narrow(BuildContext context) {
+    const filters = {'all': 'الكل', 'new': 'جديد', 'active': 'نشط', 'used': 'خلص', 'disabled': 'معطل'};
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          TextField(
+            controller: _q,
+            decoration: _dec('ابحث بالكود أو الدفعة', suffix: const Icon(Icons.search, size: 18)),
+            textInputAction: TextInputAction.search,
+            onSubmitted: (_) => _load(),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final e in filters.entries)
+                ChoiceChip(
+                  label: Text(e.value, style: const TextStyle(fontSize: 12)),
+                  selected: _status == e.key,
+                  onSelected: (_) {
+                    setState(() {
+                      _status = e.key;
+                      _offset = 0;
+                    });
+                    _load();
+                  },
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(children: [
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: _import,
+                icon: const Icon(Icons.playlist_add, size: 16),
+                label: const Text('استيراد', style: TextStyle(fontSize: 12)),
+              ),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: _export,
+                icon: const Icon(Icons.grid_on, size: 16),
+                label: const Text('تصدير', style: TextStyle(fontSize: 12)),
+              ),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: _disableExpired,
+                icon: const Icon(Icons.auto_delete_outlined, size: 16),
+                label: const Text('عطّل المنتهية', style: TextStyle(fontSize: 11.5)),
+              ),
+            ),
+          ]),
+          const SizedBox(height: 4),
+          Row(children: [
+            Text('$_total كارت', style: const TextStyle(fontSize: 12.5, color: Colors.black54)),
+            const Spacer(),
+            _pager(),
+          ]),
+          if (_error != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(_error!, style: const TextStyle(color: Colors.red, fontSize: 12.5)),
+            ),
+          const SizedBox(height: 4),
+          Expanded(
+            child: _loading
+                ? const Center(child: CircularProgressIndicator())
+                : _cards.isEmpty
+                    ? const Center(
+                        child: Text('مفيش كروت بالبحث ده',
+                            style: TextStyle(color: Colors.black45, fontSize: 15)))
+                    : ListView.separated(
+                        padding: const EdgeInsets.only(bottom: 14),
+                        itemCount: _cards.length,
+                        separatorBuilder: (_, __) => const SizedBox(height: 8),
+                        itemBuilder: (ctx, i) => _narrowCard(_cards[i]),
+                      ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _narrowCard(CardItem c) {
+    return Card(
+      elevation: 0,
+      shape: RoundedRectangleBorder(
+        side: const BorderSide(color: Color(0xFFDDE5EE)),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 2),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(children: [
+              Expanded(
+                child: Text(c.code,
+                    style: const TextStyle(
+                        fontFamily: 'monospace', fontWeight: FontWeight.bold, fontSize: 16)),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(
+                  color: _statusColor(c.status).withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(c.statusAr,
+                    style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.bold,
+                        color: _statusColor(c.status))),
+              ),
+            ]),
+            const SizedBox(height: 4),
+            Text('${c.profileName}${c.batch.isEmpty ? '' : ' · ${c.batch}'}',
+                style: const TextStyle(fontSize: 12.5, color: Colors.black54)),
+            const SizedBox(height: 2),
+            Text('استهلاك ${humanBytes(c.usedBytes)} · ${humanDuration(c.usedSec)} · باقي ${c.remainLabel}',
+                style: const TextStyle(fontSize: 12, color: Colors.black87)),
+            if (c.note.isNotEmpty) ...[
+              const SizedBox(height: 2),
+              Text(c.note, style: const TextStyle(fontSize: 11.5, color: Colors.black45)),
+            ],
+            Row(children: [
+              TextButton(
+                  onPressed: () => _renew(c),
+                  child: const Text('تجديد', style: TextStyle(fontSize: 12.5))),
+              TextButton(
+                  onPressed: () => _toggle(c),
+                  child: Text(c.status == 'disabled' ? 'تفعيل' : 'تعطيل',
+                      style: const TextStyle(fontSize: 12.5))),
+              const Spacer(),
+              IconButton(
+                tooltip: 'حذف',
+                onPressed: () => _delete(c),
+                icon: const Icon(Icons.delete_outline, size: 18),
+              ),
+            ]),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final filters = {'all': 'الكل', 'new': 'جديد', 'active': 'نشط', 'used': 'خلص', 'disabled': 'معطل'};
+    if (isNarrow(context)) return _narrow(context);
     return Padding(
       padding: const EdgeInsets.all(14),
       child: Column(
@@ -1453,8 +1802,98 @@ class _ProfilesScreenState extends State<ProfilesScreen> {
     }
   }
 
+  Widget _fact(String k, String v) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(
+          color: const Color(0xFFF2F6FA),
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: Text('$k: $v', style: const TextStyle(fontSize: 11.5, color: kDark)),
+      );
+
+  Widget _narrow(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton.icon(
+              onPressed: () => _edit(null),
+              icon: const Icon(Icons.add, size: 18),
+              label: const Text('إضافة بروفايل'),
+            ),
+          ),
+          if (_error != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(_error!, style: const TextStyle(color: Colors.red, fontSize: 12.5)),
+            ),
+          const SizedBox(height: 8),
+          Expanded(
+            child: _loading
+                ? const Center(child: CircularProgressIndicator())
+                : ListView.separated(
+                    padding: const EdgeInsets.only(bottom: 14),
+                    itemCount: _items.length,
+                    separatorBuilder: (_, __) => const SizedBox(height: 8),
+                    itemBuilder: (ctx, i) => _narrowProfile(_items[i]),
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _narrowProfile(ProfileEntry e) {
+    final p = e.profile;
+    return Card(
+      elevation: 0,
+      shape: RoundedRectangleBorder(
+        side: const BorderSide(color: Color(0xFFDDE5EE)),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 2),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(p.name,
+                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                _fact('سرعة', p.speedLabel),
+                _fact('جلسة',
+                    p.sessionMin > 0 ? '${minToDaysText(p.sessionMin)} يوم' : 'مفتوح'),
+                _fact('وقت', p.uptimeMin > 0 ? '${minToDaysText(p.uptimeMin)} يوم' : 'مفتوح'),
+                _fact('بيانات', p.dataMb > 0 ? '${p.dataMb} ميجا' : 'مفتوح'),
+                _fact('صلاحية', p.validityDays > 0 ? '${p.validityDays} يوم' : 'بدون'),
+                _fact('أجهزة', '${p.sharedUsers}'),
+              ],
+            ),
+            Row(children: [
+              TextButton(
+                  onPressed: () => _edit(p),
+                  child: const Text('تعديل', style: TextStyle(fontSize: 12.5))),
+              const Spacer(),
+              TextButton(
+                  onPressed: () => _delete(p),
+                  style: TextButton.styleFrom(foregroundColor: Colors.red.shade700),
+                  child: const Text('احذف', style: TextStyle(fontSize: 12.5))),
+            ]),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (isNarrow(context)) return _narrow(context);
     return Padding(
       padding: const EdgeInsets.all(14),
       child: Column(
@@ -2104,8 +2543,206 @@ class _VouchersScreenState extends State<VouchersScreen> {
     }
   }
 
+  /// الموبايل: عمود واحد — الفورم فوق، وآخر دفعة تحته
+  Widget _narrow(BuildContext context) {
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 20),
+      children: [
+        Card(
+          elevation: 0,
+          shape: RoundedRectangleBorder(
+            side: const BorderSide(color: Color(0xFFDDE5EE)),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text('توليد دفعة كروت',
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: kDark)),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  value: _profileId,
+                  isExpanded: true,
+                  decoration: _dec('البروفايل'),
+                  items: _profiles
+                      .map((e) => DropdownMenuItem(
+                            value: e.profile.id,
+                            child: Text('${e.profile.name} — ${e.profile.speedLabel}',
+                                overflow: TextOverflow.ellipsis),
+                          ))
+                      .toList(),
+                  onChanged: (v) => setState(() => _profileId = v),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _count,
+                  keyboardType: TextInputType.number,
+                  decoration: _dec('عدد الكروت'),
+                  textInputAction: TextInputAction.next,
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _batch,
+                  decoration: _dec('اسم الدفعة', hint: 'مثال: 4 ديسمبر — محل النور'),
+                  textInputAction: TextInputAction.next,
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: _note,
+                  decoration: _dec('ملاحظة (تظهر في تاب الكروت)'),
+                ),
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF2F6FA),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: const Text('الكود: 8 أرقام عشوائية',
+                      style: TextStyle(fontSize: 13, color: kDark)),
+                ),
+                SwitchListTile(
+                  value: _print,
+                  onChanged: (v) => setState(() => _print = v),
+                  title: const Text('اطبع الورقة بعد التوليد', style: TextStyle(fontSize: 13)),
+                  contentPadding: EdgeInsets.zero,
+                ),
+                SwitchListTile(
+                  value: _qr && _qrHost != null,
+                  onChanged: _qrHost == null ? null : (v) => setState(() => _qr = v),
+                  title: const Text('QR على الكارت', style: TextStyle(fontSize: 13)),
+                  subtitle: Text(
+                    _qrHost == null
+                        ? 'اكتب عنوان الجهاز الأول عشان الـQR يشتغل'
+                        : 'بيفتح البوابة والكود جاهز · $_qrHost',
+                    style: const TextStyle(fontSize: 11.5, color: Colors.black45),
+                  ),
+                  contentPadding: EdgeInsets.zero,
+                ),
+                const SizedBox(height: 6),
+                const Text('شكل الكارت',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: kDark)),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final t in const [1, 2, 3])
+                      ChoiceChip(
+                        label: Text(
+                          t == 1 ? '1: مرتب' : (t == 2 ? '2: شريط الحجم' : '3: بسيط'),
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                        selected: _template == t,
+                        onSelected: (_) => _setTemplate(t),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  _template == 3
+                      ? 'الكود كبير، وتحته سطر فيه الحجم والسعر'
+                      : (_template == 2
+                          ? 'الحجم في شريط فوق، والسعر في مربع تحت'
+                          : 'واي فاي فوق، والسعر يمين والحجم شمال'),
+                  style: const TextStyle(fontSize: 11.5, color: Colors.black45),
+                ),
+                const SizedBox(height: 14),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    onPressed: _busy ? null : _generate,
+                    icon: const Icon(Icons.add_card, size: 18),
+                    label: const Text('توليد'),
+                    style: FilledButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 16)),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Row(children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: _lastCodes.isEmpty || _busy ? null : _savePdf,
+                      icon: const Icon(Icons.picture_as_pdf, size: 18),
+                      label: const Text('حفظ PDF', style: TextStyle(fontSize: 12.5)),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: _lastFile == null ? null : _openFile,
+                      icon: const Icon(Icons.open_in_new, size: 18),
+                      label: const Text('فتح الملف', style: TextStyle(fontSize: 12.5)),
+                    ),
+                  ),
+                ]),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  onPressed: _busy ? null : _reprint,
+                  icon: const Icon(Icons.replay, size: 18),
+                  label: const Text('إعادة طبع دفعة'),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Card(
+          elevation: 0,
+          shape: RoundedRectangleBorder(
+            side: const BorderSide(color: Color(0xFFDDE5EE)),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  _lastCodes.isEmpty ? 'آخر دفعة' : 'آخر دفعة: ${_lastCodes.length} كارت',
+                  style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: kDark),
+                ),
+                if (_lastFile != null)
+                  Text('الملف: $_lastFile',
+                      style: const TextStyle(fontSize: 11.5, color: Colors.black45)),
+                const SizedBox(height: 8),
+                if (_lastCodes.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 20),
+                    child: Text('لسه مولدتش كروت',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: Colors.black45)),
+                  )
+                else
+                  for (var i = 0; i < _lastCodes.length; i++)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 5),
+                      child: Row(children: [
+                        SizedBox(
+                          width: 32,
+                          child: Text('${i + 1}',
+                              style: const TextStyle(fontSize: 12, color: Colors.black38)),
+                        ),
+                        Text(_lastCodes[i],
+                            style: const TextStyle(
+                                fontFamily: 'monospace',
+                                fontSize: 15,
+                                fontWeight: FontWeight.bold)),
+                      ]),
+                    ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (isNarrow(context)) return _narrow(context);
     return Padding(
       padding: const EdgeInsets.all(14),
       child: Row(
@@ -2473,8 +3110,127 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
+  /// الموبايل: الكارتين تحت بعض بعرض الشاشة
+  Widget _narrow(BuildContext context) {
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 20),
+      children: [
+        Card(
+          elevation: 0,
+          shape: RoundedRectangleBorder(
+            side: const BorderSide(color: Color(0xFFDDE5EE)),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text('الاتصال بالجهاز',
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: kDark)),
+                const SizedBox(height: 12),
+                TextField(controller: _base, decoration: _dec('عنوان الجهاز')),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  onPressed: _find,
+                  icon: const Icon(Icons.wifi_find, size: 18),
+                  label: const Text('دوّر عليه'),
+                ),
+                if (_findMsg != null) ...[
+                  const SizedBox(height: 6),
+                  Text(_findMsg!, style: const TextStyle(fontSize: 12, color: Colors.black54)),
+                ],
+                const SizedBox(height: 10),
+                TextField(
+                    controller: _token,
+                    decoration: _dec('كلمة سر البرنامج'),
+                    obscureText: true),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
+                  value: _remember,
+                  title: const Text('افتحني من غير ما أكتب كلمة السر كل مرة',
+                      style: TextStyle(fontSize: 13)),
+                  subtitle: const Text('لو قفلتها، كلمة السر مش هتتحفظ على الجهاز',
+                      style: TextStyle(fontSize: 11.5)),
+                  onChanged: (v) => setState(() => _remember = v),
+                ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton(
+                    onPressed: _busy ? null : _test,
+                    style: FilledButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 14)),
+                    child: const Text('اختبار الاتصال'),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Row(children: [
+                  Expanded(
+                    child: OutlinedButton(
+                        onPressed: _backup,
+                        child: const Text('نسخة احتياطية',
+                            style: TextStyle(fontSize: 12.5))),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton(
+                        onPressed: _restore,
+                        child: const Text('استرجاع نسخة',
+                            style: TextStyle(fontSize: 12.5))),
+                  ),
+                ]),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
+                  value: _execDisabled,
+                  title: const Text('اقفل الطرفية (تنفيذ أوامر على الراوتر)',
+                      style: TextStyle(fontSize: 13)),
+                  subtitle: const Text('لما تكون مقفولة، أوامر الطرفية بتترفض',
+                      style: TextStyle(fontSize: 11.5)),
+                  onChanged: (v) => setState(() => _execDisabled = v),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Card(
+          elevation: 0,
+          shape: RoundedRectangleBorder(
+            side: const BorderSide(color: Color(0xFFDDE5EE)),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text('صفحة الدخول للعميل',
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: kDark)),
+                const SizedBox(height: 12),
+                TextField(controller: _net, decoration: _dec('اسم الشبكة على الصفحة')),
+                const SizedBox(height: 10),
+                TextField(controller: _phone, decoration: _dec('رقم المحل / الواتس (اختياري)')),
+                const SizedBox(height: 10),
+                TextField(controller: _note, decoration: _dec('رسالة تحت الكود')),
+                const SizedBox(height: 14),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton(onPressed: _save, child: const Text('حفظ')),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (isNarrow(context)) return _narrow(context);
     return Padding(
       padding: const EdgeInsets.all(14),
       child: Row(

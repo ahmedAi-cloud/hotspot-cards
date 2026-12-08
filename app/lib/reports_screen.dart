@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import 'api.dart';
 import 'app_paths.dart';
+import 'layout.dart';
 
 class ReportsScreen extends StatefulWidget {
   final Api api;
@@ -90,7 +91,60 @@ class _ReportsScreenState extends State<ReportsScreen> {
     return Padding(
       padding: const EdgeInsets.all(14),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Row(children: [
+        if (isNarrow(context)) ...[
+          Row(children: [
+            SizedBox(
+              width: 150,
+              child: TextField(
+                controller: _from,
+                decoration: const InputDecoration(
+                  isDense: true,
+                  labelText: 'من (سنة-شهر-يوم)',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            SizedBox(
+              width: 150,
+              child: TextField(
+                controller: _to,
+                decoration: const InputDecoration(
+                  isDense: true,
+                  labelText: 'إلى',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ),
+          ]),
+          const SizedBox(height: 8),
+          Row(children: [
+            Expanded(
+              child: FilledButton.icon(
+                onPressed: _loading ? null : _load,
+                icon: const Icon(Icons.refresh, size: 16),
+                label: const Text('اعرض'),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: _export,
+                icon: const Icon(Icons.download, size: 16),
+                label: const Text('تصدير CSV'),
+              ),
+            ),
+          ]),
+          if (_total.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                'كروت: ${_n(_total['activated'])}  ·  الإيراد: ${_n(_total['revenue'])} جنيه  ·  استهلاك: ${_n(_total['used_mb'])} ميجا',
+                style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold),
+              ),
+            ),
+        ] else
+          Row(children: [
           SizedBox(
             width: 150,
             child: TextField(

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import 'api.dart';
+import 'app_paths.dart';
 
 class ReportsScreen extends StatefulWidget {
   final Api api;
@@ -66,7 +67,9 @@ class _ReportsScreenState extends State<ReportsScreen> {
   Future<void> _export() async {
     try {
       final bytes = await widget.api.salesCsv(from: _from.text.trim(), to: _to.text.trim());
-      final dir = Platform.environment['USERPROFILE'] ?? Directory.current.path;
+      final dir = (Platform.isAndroid || Platform.isIOS)
+          ? AppPaths.dir
+          : (Platform.environment['USERPROFILE'] ?? Directory.current.path);
       final path = '$dir${Platform.pathSeparator}hotspot-sales-${_from.text}-${_to.text}.csv';
       await File(path).writeAsBytes(bytes);
       widget.toast('التقرير اتحفظ: $path');

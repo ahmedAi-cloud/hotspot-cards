@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import 'api.dart';
+import 'app_paths.dart';
+import 'layout.dart';
 import 'models.dart';
 
 const _mono = TextStyle(fontFamily: 'Consolas', fontSize: 13);
@@ -15,6 +17,7 @@ String _dateLabel(int unix) {
 }
 
 String _defaultDownloadDir() {
+  if (Platform.isAndroid || Platform.isIOS) return AppPaths.dir;
   final home = Platform.environment['USERPROFILE'] ?? '';
   if (home.isEmpty) return Directory.current.path;
   final dl = '$home\\Downloads';
@@ -80,7 +83,7 @@ class _FilesScreenState extends State<FilesScreen> {
       builder: (ctx) => AlertDialog(
         title: const Text('رفع ملف للراوتر'),
         content: SizedBox(
-          width: 520,
+          width: dlgW(ctx, 520),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             TextField(
               controller: pathCtrl,
@@ -141,7 +144,7 @@ class _FilesScreenState extends State<FilesScreen> {
       builder: (ctx) => AlertDialog(
         title: Text('تنزيل ${f.name}'),
         content: SizedBox(
-          width: 520,
+          width: dlgW(ctx, 520),
           child: TextField(
             controller: destCtrl,
             autofocus: true,

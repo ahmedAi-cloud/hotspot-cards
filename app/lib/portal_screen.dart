@@ -5,6 +5,7 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 
 import 'api.dart';
+import 'layout.dart';
 import 'models.dart';
 
 /// بتحط CSS جوه الصفحة: في <style> قبل </head>، ولو مفيش head في الآخر.
@@ -181,7 +182,7 @@ class _PortalScreenState extends State<PortalScreen> {
       builder: (ctx) => AlertDialog(
         title: const Text('المتغيرات اللي تقدر تستخدمها'),
         content: SizedBox(
-          width: 460,
+          width: dlgW(ctx, 460),
           child: SingleChildScrollView(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,

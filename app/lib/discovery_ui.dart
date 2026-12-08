@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'discovery.dart';
+import 'layout.dart';
 
 /// بيدوّر على الراوتر في الشبكة ويرجّع العنوان اللي المستخدم اختاره، أو null.
 ///
@@ -93,7 +94,7 @@ class _RouterDiscoveryDialogState extends State<RouterDiscoveryDialog> {
     return AlertDialog(
       title: const Text('بندور على الراوتر في الشبكة'),
       content: SizedBox(
-        width: 440,
+        width: dlgW(context, 440),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,

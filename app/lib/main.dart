@@ -7,6 +7,8 @@ import 'package:flutter/services.dart' show rootBundle;
 import 'package:pdf/widgets.dart' as pw;
 
 import 'api.dart';
+import 'app_paths.dart';
+import 'layout.dart';
 import 'discovery.dart';
 import 'discovery_ui.dart';
 import 'files_screen.dart';
@@ -17,7 +19,10 @@ import 'models.dart';
 import 'secrets.dart';
 import 'sheet.dart';
 
-void main() {
+void main() async {
+  // لازم قبل أي حاجة: بنحدد مجلد الحفظ (على الموبايل غير ويندوز)
+  WidgetsFlutterBinding.ensureInitialized();
+  await AppPaths.init();
   runApp(const HotspotApp());
 }
 
@@ -34,8 +39,7 @@ class AppConfig {
   AppConfig({this.base = 'http://192.168.1.1:8080', this.token = '', this.remember = true});
 
   static File _file() {
-    final dir = File(Platform.resolvedExecutable).parent.path;
-    return File('$dir${Platform.pathSeparator}config.json');
+    return File('${AppPaths.dir}${Platform.pathSeparator}config.json');
   }
 
   static Future<AppConfig> load() async {
@@ -426,7 +430,7 @@ class _ShellState extends State<Shell> {
       builder: (ctx) => AlertDialog(
         title: const Text('صحة الراوتر'),
         content: SizedBox(
-          width: 460,
+          width: dlgW(ctx, 460),
           child: SelectableText(
             [
               line('النسخة', '${d['version']}'),
@@ -488,8 +492,15 @@ class _ShellState extends State<Shell> {
         children: [
           _header(),
           _tabBar(),
-          Expanded(
-            child: IndexedStack(
+          Expanded(child: _body()),
+        ],
+      ),
+    );
+  }
+
+  /// التابات. على الموبايل: تاب المتصلين ليه تصميم مدمج، والباقي بعرض ثابت بيتسحب يمين وشمال
+  Widget _body() {
+    final stack = IndexedStack(
               index: _tab,
               children: [
                 ActiveScreen(api: _api, toast: _toast, onChanged: _refreshStats),
@@ -512,10 +523,11 @@ class _ShellState extends State<Shell> {
                   },
                 ),
               ],
-            ),
-          ),
-        ],
-      ),
+            );
+    if (!isNarrow(context) || _tab == 0) return stack;
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: SizedBox(width: 900, child: stack),
     );
   }
 
@@ -558,9 +570,11 @@ class _ShellState extends State<Shell> {
               Text(_online ? 'متصل' : 'مش متصل',
                   style: const TextStyle(
                       color: Color(0xFFD6E8F7), fontSize: 12, fontWeight: FontWeight.bold)),
-              const SizedBox(width: 6),
-              Text(widget.config.base,
-                  style: const TextStyle(color: Color(0xFFB9D3E8), fontSize: 11.5)),
+              if (!isNarrow(context)) ...[
+                const SizedBox(width: 6),
+                Text(widget.config.base,
+                    style: const TextStyle(color: Color(0xFFB9D3E8), fontSize: 11.5)),
+              ],
             ]),
           ),
           const Spacer(),
@@ -576,11 +590,13 @@ class _ShellState extends State<Shell> {
             icon: const Icon(Icons.monitor_heart_outlined, color: Colors.white, size: 18),
           ),
           const SizedBox(width: 4),
-          _statPill('كروت', '${_stats.total}'),
-          const SizedBox(width: 8),
-          _statPill('متصل', '${_stats.online}'),
-          const SizedBox(width: 8),
-          _statPill('جديد', '${_stats.newCards}'),
+          if (!isNarrow(context)) ...[
+            _statPill('كروت', '${_stats.total}'),
+            const SizedBox(width: 8),
+            _statPill('متصل', '${_stats.online}'),
+            const SizedBox(width: 8),
+            _statPill('جديد', '${_stats.newCards}'),
+          ],
         ],
       ),
     );
@@ -713,6 +729,43 @@ class _ActiveScreenState extends State<ActiveScreen> {
     }
   }
 
+  /// صف مضغوط للموبايل: بدل 7 أعمدة ثابتة، سطرين واضحين
+  Widget _compactRow(ActiveItem it, int elapsed) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(children: [
+          const Icon(Icons.wifi, color: Color(0xFF177A45), size: 18),
+          const SizedBox(width: 8),
+          Text(it.code,
+              style: const TextStyle(
+                  fontFamily: 'monospace', fontWeight: FontWeight.bold, fontSize: 15)),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(it.profileName,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 12.5, color: Colors.black54)),
+          ),
+          TextButton(
+            onPressed: () => _kick(it),
+            style: TextButton.styleFrom(
+              foregroundColor: Colors.red.shade700,
+              minimumSize: const Size(0, 32),
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+            ),
+            child: const Text('قطع', style: TextStyle(fontSize: 12.5)),
+          ),
+        ]),
+        Text('${it.mac} · ${it.ip}',
+            style: const TextStyle(
+                fontFamily: 'monospace', fontSize: 11.5, color: Colors.black54)),
+        const SizedBox(height: 3),
+        Text('${humanDuration(elapsed)} · ${humanBytes(it.cardUsedBytes)} · ${it.remainLabel}',
+            style: const TextStyle(fontSize: 12, color: Colors.black87)),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Padding(
@@ -730,7 +783,8 @@ class _ActiveScreenState extends State<ActiveScreen> {
             Text('${_items.length} متصل الآن',
                 style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: kDark)),
             const Spacer(),
-            const Text('بيتحدث كل 10 ثواني', style: TextStyle(fontSize: 12, color: Colors.black45)),
+            if (!isNarrow(context))
+              const Text('بيتحدث كل 10 ثواني', style: TextStyle(fontSize: 12, color: Colors.black45)),
           ]),
           const SizedBox(height: 10),
           if (_error != null)
@@ -762,7 +816,9 @@ class _ActiveScreenState extends State<ActiveScreen> {
                             ),
                             child: Padding(
                               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                              child: Row(children: [
+                              child: isNarrow(ctx)
+                                  ? _compactRow(it, elapsed)
+                                  : Row(children: [
                                 const Icon(Icons.wifi, color: Color(0xFF177A45), size: 20),
                                 const SizedBox(width: 10),
                                 SizedBox(
@@ -1020,7 +1076,9 @@ class _CardsScreenState extends State<CardsScreen> {
   Future<void> _export() async {
     try {
       final bytes = await widget.api.cardsCsv(q: _q.text.trim(), status: _status);
-      final dir = Platform.environment['USERPROFILE'] ?? Directory.current.path;
+      final dir = (Platform.isAndroid || Platform.isIOS)
+          ? AppPaths.dir
+          : (Platform.environment['USERPROFILE'] ?? Directory.current.path);
       final now = DateTime.now();
       final day = '${now.year}-${now.month.toString().padLeft(2, '0')}-'
           '${now.day.toString().padLeft(2, '0')}';
@@ -1056,7 +1114,7 @@ class _CardsScreenState extends State<CardsScreen> {
         builder: (ctx, setLocal) => AlertDialog(
           title: const Text('استيراد كروت قديمة'),
           content: SizedBox(
-            width: 540,
+            width: dlgW(ctx, 540),
             child: Column(mainAxisSize: MainAxisSize.min, children: [
               DropdownButtonFormField<String>(
                 value: profileId,
@@ -1612,7 +1670,7 @@ class _ProfileDialogState extends State<ProfileDialog> {
     return AlertDialog(
       title: Text(widget.profile == null ? 'بروفايل جديد' : 'تعديل بروفايل'),
       content: SizedBox(
-        width: 520,
+        width: dlgW(context, 520),
         child: SingleChildScrollView(
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             TextField(
@@ -1865,6 +1923,7 @@ class _VouchersScreenState extends State<VouchersScreen> {
   }
 
   String _saveDir() {
+    if (Platform.isAndroid || Platform.isIOS) return AppPaths.dir;
     final home = Platform.environment['USERPROFILE'] ?? Platform.environment['HOME'] ?? '';
     if (home.isNotEmpty) {
       final docs = Directory('$home${Platform.pathSeparator}Documents');
@@ -1923,7 +1982,7 @@ class _VouchersScreenState extends State<VouchersScreen> {
         builder: (ctx) => AlertDialog(
           title: const Text('إعادة طبع دفعة'),
           content: SizedBox(
-            width: 470,
+            width: dlgW(ctx, 470),
             height: 380,
             child: ListView.separated(
               itemCount: batches.length,
@@ -2360,7 +2419,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<void> _backup() async {
     try {
       final data = await widget.api.backup();
-      final dir = Platform.environment['USERPROFILE'] ?? Platform.environment['HOME'] ?? '.';
+      final dir = (Platform.isAndroid || Platform.isIOS)
+          ? AppPaths.dir
+          : (Platform.environment['USERPROFILE'] ?? Platform.environment['HOME'] ?? '.');
       final path =
           '$dir${Platform.pathSeparator}hotspot-backup-${DateTime.now().millisecondsSinceEpoch}.json';
       await File(path).writeAsString(const JsonEncoder.withIndent('  ').convert(data));
@@ -2377,7 +2438,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       builder: (ctx) => AlertDialog(
         title: const Text('استرجاع نسخة احتياطية'),
         content: SizedBox(
-          width: 520,
+          width: dlgW(ctx, 520),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             TextField(
               controller: ctrl,

@@ -86,6 +86,36 @@ class ProfileEntry {
   ProfileEntry(this.profile, this.cards);
 }
 
+/// دفعة كروت اتولدت قبل كده — لإعادة الطبع من قائمة بدل كتابة الاسم.
+class BatchInfo {
+  final String batch;
+  final int count;
+  final int newCount;
+  final int usedCount;
+  final String profileName;
+  final int createdAt;
+
+  const BatchInfo({
+    this.batch = '',
+    this.count = 0,
+    this.newCount = 0,
+    this.usedCount = 0,
+    this.profileName = '',
+    this.createdAt = 0,
+  });
+
+  factory BatchInfo.fromJson(Map<String, dynamic> j) => BatchInfo(
+        batch: (j['batch'] ?? '').toString(),
+        count: _i(j['count']),
+        newCount: _i(j['new_count']),
+        usedCount: _i(j['used_count']),
+        profileName: (j['profile_name'] ?? '').toString(),
+        createdAt: _i(j['created_at']),
+      );
+
+  String get label => batch.trim().isEmpty ? 'بدون اسم دفعة' : batch;
+}
+
 class CardItem {
   final String code;
   final String profileId;
@@ -130,6 +160,10 @@ class CardItem {
         expiresAt: _i(j['expires_at']),
       );
 
+  /// المتبقي بشكل مقروء: الأيام لو الكارت ليه صلاحية، وبعدها البيانات أو الوقت.
+  String get remainLabel =>
+      remainLabelFor(expiresAt: expiresAt, remainBytes: remainBytes, remainSec: remainSec);
+
   String get statusAr {
     switch (status) {
       case 'new':
@@ -157,6 +191,11 @@ class ActiveItem {
   final int lastSeen;
   final int limitSec;
   final String profileName;
+  // بيانات الكارت نفسه (مش الجلسة) — السيرفر بيبعتها مع كل صف
+  final int cardUsedBytes;
+  final int cardRemainBytes;
+  final int cardRemainSec;
+  final int cardExpiresAt;
 
   ActiveItem({
     required this.id,
@@ -167,6 +206,10 @@ class ActiveItem {
     required this.lastSeen,
     required this.limitSec,
     required this.profileName,
+    this.cardUsedBytes = 0,
+    this.cardRemainBytes = -1,
+    this.cardRemainSec = -1,
+    this.cardExpiresAt = 0,
   });
 
   factory ActiveItem.fromJson(Map<String, dynamic> j) => ActiveItem(
@@ -178,7 +221,36 @@ class ActiveItem {
         lastSeen: _i(j['last_seen']),
         limitSec: _i(j['limit_sec']),
         profileName: (j['profile_name'] ?? '').toString(),
+        cardUsedBytes: _i(j['card_used_bytes']),
+        cardRemainBytes: j['card_remain_bytes'] == null ? -1 : _i(j['card_remain_bytes']),
+        cardRemainSec: j['card_remain_sec'] == null ? -1 : _i(j['card_remain_sec']),
+        cardExpiresAt: _i(j['card_expires_at']),
       );
+
+  /// المتبقي للعميل: الأيام لو الكارت ليه صلاحية، وإلا الجيجات أو الوقت.
+  String get remainLabel => remainLabelFor(
+        expiresAt: cardExpiresAt,
+        remainBytes: cardRemainBytes,
+        remainSec: cardRemainSec,
+      );
+}
+
+/// المتبقي بشكل مقروء: الأيام لو الكارت ليه صلاحية، وبعدها البيانات، وبعدها الوقت.
+/// expiresAt / remainBytes / remainSec بتيجي من السيرفر (-1 = بدون حد، 0 = مش محدد).
+String remainLabelFor({required int expiresAt, required int remainBytes, required int remainSec}) {
+  if (expiresAt > 0) {
+    final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final left = expiresAt - now;
+    if (left <= 0) return 'خلصت المدة';
+    final days = (left / 86400).ceil();
+    if (days == 1) return 'باقي يوم';
+    if (days == 2) return 'باقي يومين';
+    if (days <= 10) return 'باقي $days أيام';
+    return 'باقي $days يوم';
+  }
+  if (remainBytes >= 0) return humanBytes(remainBytes);
+  if (remainSec >= 0) return humanDuration(remainSec);
+  return 'بدون حد';
 }
 
 class HotspotSettings {

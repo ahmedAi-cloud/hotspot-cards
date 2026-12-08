@@ -145,6 +145,13 @@ class Api {
     return list.map((e) => CardItem.fromJson((e as Map).cast<String, dynamic>())).toList();
   }
 
+  /// الدفعات اللي اتولدت قبل كده — عشان إعادة الطبع من قائمة
+  Future<List<BatchInfo>> batches() async {
+    final d = await _send('GET', '/api/batches');
+    final list = (d['batches'] as List?) ?? [];
+    return list.map((e) => BatchInfo.fromJson((e as Map).cast<String, dynamic>())).toList();
+  }
+
   Future<int> cardsTotal({String q = '', String status = 'all', String profile = 'all'}) async {
     final d = await _send('GET', '/api/cards', query: {
       'q': q,

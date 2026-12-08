@@ -766,7 +766,7 @@ class _ActiveScreenState extends State<ActiveScreen> {
                                 const Icon(Icons.wifi, color: Color(0xFF177A45), size: 20),
                                 const SizedBox(width: 10),
                                 SizedBox(
-                                  width: 130,
+                                  width: 120,
                                   child: Text(it.code,
                                       style: const TextStyle(
                                           fontFamily: 'monospace',
@@ -774,11 +774,11 @@ class _ActiveScreenState extends State<ActiveScreen> {
                                           fontSize: 15)),
                                 ),
                                 SizedBox(
-                                    width: 150,
+                                    width: 130,
                                     child: Text(it.profileName,
                                         style: const TextStyle(fontSize: 13))),
                                 SizedBox(
-                                  width: 165,
+                                  width: 150,
                                   child: Text(it.mac,
                                       style: const TextStyle(
                                           fontFamily: 'monospace',
@@ -786,7 +786,7 @@ class _ActiveScreenState extends State<ActiveScreen> {
                                           color: Colors.black54)),
                                 ),
                                 SizedBox(
-                                  width: 120,
+                                  width: 110,
                                   child: Text(it.ip,
                                       style: const TextStyle(
                                           fontFamily: 'monospace',
@@ -794,9 +794,24 @@ class _ActiveScreenState extends State<ActiveScreen> {
                                           color: Colors.black54)),
                                 ),
                                 SizedBox(
-                                  width: 140,
+                                  width: 110,
                                   child: Text(humanDuration(elapsed),
                                       style: const TextStyle(fontSize: 13)),
+                                ),
+                                // استهلاك الكارت كله وباقي الباقة — من غير ما تروح لتاب الكروت
+                                SizedBox(
+                                  width: 105,
+                                  child: Text(humanBytes(it.cardUsedBytes),
+                                      style: const TextStyle(
+                                          fontFamily: 'monospace', fontSize: 12.5)),
+                                ),
+                                SizedBox(
+                                  width: 120,
+                                  child: Text(it.remainLabel,
+                                      style: const TextStyle(
+                                          fontFamily: 'monospace',
+                                          fontSize: 12.5,
+                                          color: Color(0xFF177A45))),
                                 ),
                                 const Spacer(),
                                 TextButton(
@@ -1164,12 +1179,7 @@ class _CardsScreenState extends State<CardsScreen> {
                                                 fontFamily: 'monospace', fontSize: 12.5))),
                                     SizedBox(
                                         width: 110,
-                                        child: Text(
-                                            c.remainBytes >= 0
-                                                ? humanBytes(c.remainBytes)
-                                                : (c.remainSec >= 0
-                                                    ? humanDuration(c.remainSec)
-                                                    : 'بدون حد'),
+                                        child: Text(c.remainLabel,
                                             style: const TextStyle(
                                                 fontFamily: 'monospace', fontSize: 12.5)),
                                       ),
@@ -1798,8 +1808,65 @@ class _VouchersScreenState extends State<VouchersScreen> {
     }
   }
 
-  /// إعادة طبع دفعة قديمة: بنجيب أكوادها من السيرفر بالاسم
+  /// إعادة طبع دفعة قديمة: قائمة بالدفعات اللي اتولدت قبل كده، تختار منها بدل
+  /// ما تكتب الاسم بالحرف (الاسم عربي وفيه مسافات، وأي غلطة كانت بتطلع
+  /// «مفيش كروت بالاسم ده»). لو مفيش دفعات مسجلة (كروت مستوردة مثلاً) بنرجع
+  /// للكتابة اليدوية زي الأول.
   Future<void> _reprint() async {
+    List<BatchInfo> all;
+    setState(() => _busy = true);
+    try {
+      all = await widget.api.batches();
+    } catch (e) {
+      if (mounted) setState(() => _busy = false);
+      widget.toast(e.toString(), error: true);
+      return;
+    }
+    if (mounted) setState(() => _busy = false);
+    if (!mounted) return;
+    final batches = all.where((b) => b.batch.trim().isNotEmpty).toList();
+    String? name;
+    if (batches.isNotEmpty) {
+      name = await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('إعادة طبع دفعة'),
+          content: SizedBox(
+            width: 470,
+            height: 380,
+            child: ListView.separated(
+              itemCount: batches.length,
+              separatorBuilder: (_, __) => const Divider(height: 1),
+              itemBuilder: (c, i) {
+                final b = batches[i];
+                return ListTile(
+                  dense: true,
+                  title: Text(b.label,
+                      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
+                  subtitle: Text(
+                    '${b.count} كارت · ${b.profileName} · جديد ${b.newCount}',
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                  trailing: const Icon(Icons.print_outlined, size: 18),
+                  onTap: () => Navigator.pop(ctx, b.batch),
+                );
+              },
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+          ],
+        ),
+      );
+    } else {
+      name = await _askBatchName();
+    }
+    if (name == null || name.trim().isEmpty) return;
+    await _printBatch(name.trim());
+  }
+
+  /// كتابة اسم الدفعة باليد — بتستخدم لو السيرفر مرجّعش قائمة دفعات
+  Future<String?> _askBatchName() async {
     final ctrl = TextEditingController(text: _lastBatch);
     final name = await showDialog<String>(
       context: context,
@@ -1817,10 +1884,14 @@ class _VouchersScreenState extends State<VouchersScreen> {
         ],
       ),
     );
-    if (name == null || name.trim().isEmpty) return;
+    return name;
+  }
+
+  /// طباعة دفعة بالاسم: بنجيب أكوادها من السيرفر ونعمل نفس ورقة A4
+  Future<void> _printBatch(String name) async {
     setState(() => _busy = true);
     try {
-      final cards = await widget.api.cardsByBatch(name.trim());
+      final cards = await widget.api.cardsByBatch(name);
       if (!mounted) return;
       if (cards.isEmpty) {
         widget.toast('مفيش كروت بالاسم ده', error: true);
@@ -1842,7 +1913,7 @@ class _VouchersScreenState extends State<VouchersScreen> {
           : '${prof.price == prof.price.roundToDouble() ? prof.price.toStringAsFixed(0) : prof.price.toStringAsFixed(1)} جنيه';
       setState(() {
         _lastCodes = cards.map((c) => c.code).toList();
-        _lastBatch = name.trim();
+        _lastBatch = name;
         _lastFile = null;
       });
       final bytes = await buildCardsPdf(

@@ -15,12 +15,13 @@
 | POST | `/api/cards/batch` | توليد دفعة `{profile_id,count,batch,note}` |
 | POST | `/api/cards/import` | استيراد `{profile_id,codes:[],note}` |
 | GET | `/api/cards/batch/{batch}` | كل كروت دفعة (لإعادة الطبع من غير ما الأكواد تفضل في الذاكرة) |
+| GET | `/api/batches` | الدفعات اللي اتولدت: الاسم، عدد الكروت، الجديد، البروفايل، وتاريخ التوليد (الأحدث الأول) |
 | GET | `/api/cards.csv?q=&status=&profile=&batch=&code=` | تصدير الكروت CSV بنفس فلاتر `/api/cards` — UTF-8 مع BOM، بيفتح في Excel |
 | GET | `/api/cards/{code}` | كارت واحد + جلساته (`card` كائن واحد مش مصفوفة) |
 | POST | `/api/cards/{code}/disable` | تعطيل |
 | POST | `/api/cards/{code}/enable` | تفعيل |
 | DELETE | `/api/cards/{code}` | حذف |
-| GET | `/api/active` | المتصلين دلوقتي |
+| GET | `/api/active` | المتصلين دلوقتي — كل صف فيه بيانات الكارت كمان: `card_used_bytes`, `card_remain_bytes`, `card_remain_sec`, `card_expires_at` |
 | POST | `/api/active/{mac}/kick` | قطع عميل |
 | GET | `/api/settings` | إعدادات صفحة الدخول |
 | PUT | `/api/settings` | حفظ `{net_name,phone,note,card_template}` — `card_template` 1/2/3 |

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -245,6 +246,7 @@ func (s *Server) routesAPI(m *http.ServeMux) {
 	m.HandleFunc("DELETE /api/cards/{code}", guard(s.handleCardDelete))
 
 	m.HandleFunc("GET /api/cards/batch/{batch}", guard(s.handleCardsByBatch))
+	m.HandleFunc("GET /api/batches", guard(s.handleBatches))
 	m.HandleFunc("GET /api/cards.csv", guard(s.handleCardsCSV))
 
 	m.HandleFunc("GET /api/active", guard(s.handleActive))
@@ -380,6 +382,50 @@ func (s *Server) handleCardsByBatch(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"ok": true, "batch": batch, "cards": cards, "total": total})
 }
 
+// handleBatches: الدفعات اللي اتولدت قبل كده، عشان «إعادة طبع دفعة» تبقى من
+// قائمة بدل ما يكتب اسم الدفعة بالحرف (الاسم عربي وفيه مسافات، والغلطة فيه
+// بتطلع «مفيش كروت بالاسم ده» من غير ما تعرف السبب).
+func (s *Server) handleBatches(w http.ResponseWriter, r *http.Request) {
+	type batchRow struct {
+		Batch       string `json:"batch"`
+		Count       int    `json:"count"`
+		NewCount    int    `json:"new_count"`
+		UsedCount   int    `json:"used_count"`
+		ProfileID   string `json:"profile_id"`
+		ProfileName string `json:"profile_name"`
+		CreatedAt   int64  `json:"created_at"`
+	}
+	views, _ := s.store.Cards(CardFilter{Limit: 0})
+	idx := map[string]*batchRow{}
+	out := make([]*batchRow, 0, 8)
+	for _, c := range views {
+		row := idx[c.Batch]
+		if row == nil {
+			row = &batchRow{Batch: c.Batch, ProfileID: c.ProfileID, ProfileName: c.ProfileName}
+			idx[c.Batch] = row
+			out = append(out, row)
+		}
+		row.Count++
+		if c.Status == "new" {
+			row.NewCount++
+		}
+		if c.Status == "used" || c.Status == "expired" {
+			row.UsedCount++
+		}
+		if c.CreatedAt > row.CreatedAt {
+			row.CreatedAt = c.CreatedAt
+		}
+	}
+	// الأحدث الأول، والكروت اللي اتولدت من غير اسم دفعة تبقى في الآخر
+	sort.SliceStable(out, func(i, j int) bool {
+		if (out[i].Batch == "") != (out[j].Batch == "") {
+			return out[j].Batch == ""
+		}
+		return out[i].CreatedAt > out[j].CreatedAt
+	})
+	writeJSON(w, 200, map[string]any{"ok": true, "batches": out})
+}
+
 func (s *Server) handleCardGet(w http.ResponseWriter, r *http.Request) {
 	code := r.PathValue("code")
 	c, ok := s.store.Card(code)
@@ -441,16 +487,31 @@ func (s *Server) handleActive(w http.ResponseWriter, r *http.Request) {
 	type row struct {
 		Session
 		ProfileName string `json:"profile_name"`
+		// بيانات الكارت نفسه (مش الجلسة): عشان تبص على المتصل وتعرف فاضل له
+		// قد إيه من الباقة من غير ما تروح لتاب الكروت.
+		CardUsedBytes   int64 `json:"card_used_bytes"`
+		CardRemainBytes int64 `json:"card_remain_bytes"`
+		CardRemainSec   int64 `json:"card_remain_sec"`
+		CardExpiresAt   int64 `json:"card_expires_at"`
 	}
 	out := make([]row, 0, 8)
 	for _, sess := range s.store.ActiveSessions() {
 		name := ""
+		rw := row{Session: sess}
 		if c, ok := s.store.Card(sess.Code); ok {
 			if p, ok := s.store.Profile(c.ProfileID); ok {
 				name = p.Name
 			}
+			if views, _ := s.store.Cards(CardFilter{Exact: c.Code, Limit: 1}); len(views) > 0 {
+				v := views[0]
+				rw.CardUsedBytes = v.UsedBytes
+				rw.CardRemainBytes = v.RemainBytes
+				rw.CardRemainSec = v.RemainSec
+				rw.CardExpiresAt = v.ExpiresAt
+			}
 		}
-		out = append(out, row{Session: sess, ProfileName: name})
+		rw.ProfileName = name
+		out = append(out, rw)
 	}
 	writeJSON(w, 200, map[string]any{"ok": true, "active": out, "nds_error": s.getNdsErr()})
 }

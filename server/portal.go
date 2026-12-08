@@ -343,14 +343,14 @@ func portalURL(host string) string {
 
 func (s *Server) portalLogin(st Settings, info fasInfo, tid, errMsg string) string {
 	vars := map[string]string{
-		"net":   html.EscapeString(st.NetName),
-		"error": "",
-		"ip":    html.EscapeString(info.ClientIP),
-		"mac":   html.EscapeString(info.ClientMAC),
-		"tid":   html.EscapeString(tid),
-		"raw":   html.EscapeString(info.Raw),
-		"note":  html.EscapeString(st.Note),
-		"phone": html.EscapeString(st.Phone),
+		"net":    html.EscapeString(st.NetName),
+		"error":  "",
+		"ip":     html.EscapeString(info.ClientIP),
+		"mac":    html.EscapeString(info.ClientMAC),
+		"tid":    html.EscapeString(tid),
+		"raw":    html.EscapeString(info.Raw),
+		"note":   html.EscapeString(st.Note),
+		"phone":  html.EscapeString(st.Phone),
 		"portal": portalURL(info.PortalHost),
 	}
 	if errMsg != "" {

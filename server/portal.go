@@ -332,6 +332,15 @@ func prefillInput(page, code string) string {
 	return page + js
 }
 
+// portalURL: عنوان صفحة الحالة اللي العميل يحفظه (لو عارفين الهوست).
+func portalURL(host string) string {
+	host = strings.TrimSpace(host)
+	if host == "" {
+		return ""
+	}
+	return html.EscapeString("http://" + host + "/status")
+}
+
 func (s *Server) portalLogin(st Settings, info fasInfo, tid, errMsg string) string {
 	vars := map[string]string{
 		"net":   html.EscapeString(st.NetName),
@@ -342,6 +351,7 @@ func (s *Server) portalLogin(st Settings, info fasInfo, tid, errMsg string) stri
 		"raw":   html.EscapeString(info.Raw),
 		"note":  html.EscapeString(st.Note),
 		"phone": html.EscapeString(st.Phone),
+		"portal": portalURL(info.PortalHost),
 	}
 	if errMsg != "" {
 		vars["error"] = `<div class="err">` + html.EscapeString(errMsg) + `</div>`
@@ -372,6 +382,10 @@ func (s *Server) portalLogin(st Settings, info fasInfo, tid, errMsg string) stri
 </form>`)
 	if st.Note != "" {
 		fmt.Fprintf(&b, `<div class="note">%s</div>`, vars["note"])
+	}
+	b.WriteString(`<button type="button" class="back" onclick="location.href='/status'">شوف استهلاكي</button>`)
+	if vars["portal"] != "" {
+		fmt.Fprintf(&b, `<div class="note">تحفّظ العنوان ده عشان تشوف استهلاكك في أي وقت: <b dir="ltr">%s</b></div>`, vars["portal"])
 	}
 	if st.Phone != "" {
 		fmt.Fprintf(&b, `<div class="note">للاشتراك أو الاستفسار: %s</div>`, vars["phone"])
@@ -422,7 +436,14 @@ func (s *Server) portalStatus(st Settings, info fasInfo, sess *Session, c *Card,
 		vars["code"], vars["profile"], mbps(p.DownKbps), mbps(p.UpKbps))
 	b.WriteString(usage)
 	b.WriteString(extra)
+	// الأرقام بتتغيّر وانت بتتصفّح، فالصفحة بتحدّث نفسها (إلا لو فيها تحويل openNDS)
+	if !strings.Contains(extra, `http-equiv="refresh"`) {
+		b.WriteString(`<div class="note">الصفحة بتتحدّث لوحدها كل 30 ثانية.</div>`)
+		b.WriteString(`<script>setTimeout(function(){location.reload()},30000)</script>`)
+	}
+	b.WriteString(`<button class="back" type="button" onclick="location.reload()">تحديث</button>`)
 	b.WriteString(`<button class="back" type="button" onclick="location.href='/prices'">الأسعار</button>`)
+	b.WriteString(`<button class="back" type="button" onclick="location.href='/fas?login=1'">دخول بكارت تاني</button>`)
 	if st.Phone != "" {
 		fmt.Fprintf(&b, `<div class="note">للاشتراك أو الاستفسار: %s</div>`, vars["phone"])
 	}
@@ -481,7 +502,7 @@ func (s *Server) portalPrices(st Settings) string {
 <tr><th>المدة</th><th>الحجم</th><th>السعر</th></tr>`)
 	b.WriteString(rows.String())
 	b.WriteString(`</table>`)
-	b.WriteString(`<button class="back" type="button" onclick="location.href='/fas'">رجوع للدخول</button>`)
+	b.WriteString(`<button class="back" type="button" onclick="location.href='/fas?login=1'">رجوع للدخول</button>`)
 	b.WriteString(vars["wa"])
 	if st.Phone != "" {
 		fmt.Fprintf(&b, `<div class="note">للاشتراك أو الاستفسار: %s</div>`, vars["phone"])
@@ -504,7 +525,7 @@ func pricesStarterTemplate() string {
 <tr><th>المدة</th><th>الحجم</th><th>السعر</th></tr>
 {{#rows}}<tr><td><span class="badge">{{days}}</span></td><td>{{data}}</td><td><span class="price-cell">{{price}}</span></td></tr>{{/rows}}
 </table>`)
-	b.WriteString(`<button class="back" type="button" onclick="location.href='/fas'">رجوع للدخول</button>`)
+	b.WriteString(`<button class="back" type="button" onclick="location.href='/fas?login=1'">رجوع للدخول</button>`)
 	b.WriteString(`{{wa}}`)
 	b.WriteString(`<div class="note">للاشتراك أو الاستفسار: {{phone}}</div>`)
 	b.WriteString(`</div>`)
@@ -531,6 +552,7 @@ func (s *Server) statusPage(w http.ResponseWriter, st Settings, info fasInfo, se
 func (s *Server) handleFASStatus(w http.ResponseWriter, r *http.Request) {
 	st := s.store.Settings()
 	info := parseFAS(r.URL.Query().Get("fas"))
+	info.PortalHost = r.Host
 	// زيارة يدوية للعنوان (مفيش blob جاي من تحويل openNDS): بنجيب الـMAC من
 	// جدول جيران الراوتر بناءً على IP الطلب الحقيقي نفسه (مش من أي حاجة العميل
 	// بعتها)، عشان "اتابع استهلاكي" يشتغل من غير ما تحتاج تدخل من صفحة الدخول

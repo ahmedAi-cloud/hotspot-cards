@@ -193,6 +193,10 @@ class Api {
 
   Future<void> deleteCard(String code) => _send('DELETE', '/api/cards/$code');
 
+  /// كارت واحد + جلساته (شاشة تفاصيل الكارت)
+  Future<Map<String, dynamic>> cardDetail(String code) =>
+      _send('GET', '/api/cards/${Uri.encodeComponent(code)}');
+
   /// مسح كل الكروت اللي عدّت صلاحيتها. بيمسحهم واحد واحد بالـ DELETE الموجود،
   /// فمش محتاج أي حاجة جديدة على السيرفر.
   Future<({int deleted, int failed})> deleteExpired(

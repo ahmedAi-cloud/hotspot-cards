@@ -29,6 +29,7 @@ type fasInfo struct {
 	OriginURL  string
 	HID        string
 	Raw        string
+	PortalHost string // الهوست اللي العميل فتح منه الصفحة (عشان نعرض عنوان صفحة الحالة)
 }
 
 // parseFAS: المستوى 1 بيبعت الـ query string base64، والمستوى 0 بيبعتها خام.
@@ -323,6 +324,7 @@ func (s *Server) handleFASGet(w http.ResponseWriter, r *http.Request) {
 	}
 	st := s.store.Settings()
 	info := parseFAS(r.URL.Query().Get("fas"))
+	info.PortalHost = r.Host
 	// زيارة يدوية من غير blob (مثلاً زرار «رجوع للدخول» في صفحة الأسعار/الحالة):
 	// نجيب الـMAC من جدول الجيران بتاع الراوتر زي ما بنعمل في /status، بدل ما نوقف الزائر
 	// على صفحة «افتح الصفحة من الشبكة» الميتة. ومادام الزيارة دي يدوية (مش تحويل
@@ -350,7 +352,15 @@ func (s *Server) handleFASGet(w http.ResponseWriter, r *http.Request) {
 		s.renderBlocked(w, st)
 		return
 	}
-	if sess, ok := s.store.ActiveSessionByMAC(info.ClientMAC); ok && !manual {
+	// ?login=1 معناها: صاحب الجهاز عايز فورم الدخول نفسه (يدخل بكارت تاني).
+	forceForm := r.URL.Query().Get("login") != ""
+	if sess, ok := s.store.ActiveSessionByMAC(info.ClientMAC); ok && !forceForm {
+		if info.Raw == "" {
+			// زيارة يدوية للعنوان (العميل كتبه بنفسه): نوريه استهلاكه
+			// بدل ما نطلّعله فورم دخول وهو أصلاً متصل.
+			s.statusPage(w, st, info, sess, sess.Code, "", "")
+			return
+		}
 		s.renderDone(w, st, info, sess.Code, "انت متصل بالفعل بالكارت "+sess.Code, "", "")
 		return
 	}
@@ -527,6 +537,7 @@ func (s *Server) handleFASLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	st := s.store.Settings()
 	info := parseFAS(r.PostFormValue("fas"))
+	info.PortalHost = r.Host
 	code := strings.TrimSpace(r.PostFormValue("code"))
 	if len(code) > 24 {
 		code = code[:24] // حد للطول قبل أي معالجة

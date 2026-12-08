@@ -60,6 +60,40 @@ http.Response _json(Object body) =>
 
 MockClient _client() => MockClient((req) async {
       final p = req.url.path;
+      // كارت واحد + جلساته (شاشة تفاصيل الكارت)
+      if (req.method == 'GET' && p.startsWith('/api/cards/')) {
+        final code = p.split('/').last;
+        return _json({
+          'ok': true,
+          'card': _card(code, 'active', 'نشط', 180 * 1024 * 1024, 'باقي 2 أيام'),
+          'sessions': [
+            {
+              'id': 's2',
+              'code': code,
+              'mac': 'AA:BB:CC:44:55:66',
+              'ip': '192.168.50.102',
+              'start': 1765001800,
+              'last_seen': 1765005400,
+              'last_sec': 3600,
+              'last_bytes': 180 * 1024 * 1024,
+              'active': true,
+              'ended': 0,
+            },
+            {
+              'id': 's1',
+              'code': code,
+              'mac': 'AA:BB:CC:11:22:33',
+              'ip': '192.168.50.101',
+              'start': 1764900000,
+              'last_seen': 1764910000,
+              'last_sec': 2400,
+              'last_bytes': 64 * 1024 * 1024,
+              'active': false,
+              'ended': 1764910000,
+            },
+          ],
+        });
+      }
       switch (p) {
         case '/api/ping':
           return _json({
@@ -236,6 +270,16 @@ void main() {
       }
 
       await tab('الكروت', 'phone-2-cards.png');
+
+      // شاشة الكارت: ضغطة على صف
+      await tester.tap(find.text('48392017').first);
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle(const Duration(milliseconds: 100));
+      await expectLater(find.byType(MaterialApp),
+          matchesGoldenFile('goldens/phone-18-card-sheet.png'));
+      await tester.tap(find.text('إغلاق').first);
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle(const Duration(milliseconds: 100));
       await tab('البروفايلات', 'phone-3-profiles.png');
       await tab('توليد كروت', 'phone-4-vouchers.png');
 

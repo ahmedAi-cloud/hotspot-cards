@@ -85,8 +85,8 @@ func TestFASGetWithoutBlob(t *testing.T) {
 		t.Fatalf("المفروض يرجع صفحة الدخول الحقيقية: %s", body[:min(len(body), 400)])
 	}
 
-	// حتى لو عنده جلسة شغالة: زرار «رجوع للدخول» لازم يوديه لفورم الدخول،
-	// مش لرسالة «متصل بالفعل» — هو دوس الزرار عشان كده.
+	// بقى عنده جلسة شغالة: زيارة /fas اليدوية المفروض توريه استهلاكه
+	// بدل ما تطلّعله فورم دخول وهو أصلاً متصل.
 	p, err := s.store.UpsertProfile(Profile{Name: "باقة", DownKbps: 1024, UpKbps: 512, DataMB: 1000, ValidityDays: 30, Price: 10})
 	if err != nil {
 		t.Fatalf("profile: %v", err)
@@ -103,11 +103,83 @@ func TestFASGetWithoutBlob(t *testing.T) {
 	req2.RemoteAddr = ip + ":5555"
 	h(rec2, req2)
 	body2 := rec2.Body.String()
-	if strings.Contains(body2, "متصل بالفعل") {
-		t.Fatalf("زرار «رجوع للدخول» المفروض يوري فورم الدخول مش رسالة متصل بالفعل: %s", body2[:min(len(body2), 400)])
+	if strings.Contains(body2, `name="code"`) {
+		t.Fatalf("جهاز متصل بيفتح /fas المفروض يشوف حالته مش فورم الدخول: %s", body2[:min(len(body2), 400)])
 	}
-	if !strings.Contains(body2, `name="code"`) {
-		t.Fatalf("المفروض فورم الدخول حتى مع جلسة شغالة: %s", body2[:min(len(body2), 400)])
+	if !strings.Contains(body2, "المتبقي من الباقة") {
+		t.Fatalf("صفحة الحالة مش فيها المتبقي من الباقة: %s", body2[:min(len(body2), 600)])
+	}
+	if !strings.Contains(body2, "fas?login=1") {
+		t.Fatalf("صفحة الحالة مش فيها زرار «دخول بكارت تاني»: %s", body2[:min(len(body2), 600)])
+	}
+
+	// وزرار «دخول بكارت تاني» (login=1) لازم يرجّعه لفورم الدخول
+	rec3 := httptest.NewRecorder()
+	req3 := httptest.NewRequest("GET", "/fas?login=1", nil)
+	req3.RemoteAddr = ip + ":5555"
+	h(rec3, req3)
+	body3 := rec3.Body.String()
+	if !strings.Contains(body3, `name="code"`) {
+		t.Fatalf("login=1 المفروض يوري فورم الدخول: %s", body3[:min(len(body3), 400)])
+	}
+}
+
+// صفحة /status: استهلاك الجهاز نفسه، بتحدّث نفسها، وفيها طرق التحديث والدخول بكارت تاني.
+func TestFASStatusPageShowsUsageAndRefreshes(t *testing.T) {
+	s := testServer(t)
+	const mac = "AA:BB:CC:DD:EE:61"
+	const ip = "10.0.0.61"
+	s.neigh = func(q string) (string, error) {
+		if q == ip {
+			return mac, nil
+		}
+		return "", nil
+	}
+	p, err := s.store.UpsertProfile(Profile{Name: "باقة", DownKbps: 1024, UpKbps: 512, DataMB: 1000, ValidityDays: 30, Price: 10})
+	if err != nil {
+		t.Fatalf("profile: %v", err)
+	}
+	codes, err := s.store.GenerateCards(p.ID, 1, "b", "")
+	if err != nil || len(codes) != 1 {
+		t.Fatalf("cards: %v", err)
+	}
+	if _, err := s.store.LoginCard(codes[0], mac, ip, time.Now().Unix()); err != nil {
+		t.Fatalf("login: %v", err)
+	}
+	req := httptest.NewRequest("GET", "/status", nil)
+	req.RemoteAddr = ip + ":5555"
+	rec := httptest.NewRecorder()
+	noStore(s.handleFASStatus)(rec, req)
+	body := rec.Body.String()
+	for _, want := range []string{"المتبقي من الباقة", "المستهلك", "الأيام المتبقية", "location.reload()", "setTimeout", "fas?login=1"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("صفحة الحالة ناقصة %q: %s", want, body[:min(len(body), 800)])
+		}
+	}
+}
+
+// صفحة الدخول: لازم تعرّف العميل عنوان صفحة حالته وزرار «شوف استهلاكي».
+func TestFASLoginPageLinksToStatus(t *testing.T) {
+	s := testServer(t)
+	const ip = "10.0.0.62"
+	const mac = "AA:BB:CC:DD:EE:62"
+	s.neigh = func(q string) (string, error) {
+		if q == ip {
+			return mac, nil
+		}
+		return "", nil
+	}
+	req := httptest.NewRequest("GET", "/fas", nil)
+	req.RemoteAddr = ip + ":5555"
+	req.Host = "192.168.50.1:2080"
+	rec := httptest.NewRecorder()
+	noStore(s.handleFASGet)(rec, req)
+	body := rec.Body.String()
+	if !strings.Contains(body, "شوف استهلاكي") {
+		t.Fatalf("صفحة الدخول مش فيها زرار «شوف استهلاكي»: %s", body[:min(len(body), 800)])
+	}
+	if !strings.Contains(body, "http://192.168.50.1:2080/status") {
+		t.Fatalf("صفحة الدخول مش فيها عنوان صفحة الحالة: %s", body[:min(len(body), 800)])
 	}
 }
 

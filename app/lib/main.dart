@@ -1260,6 +1260,135 @@ class _CardsScreenState extends State<CardsScreen> {
     }
   }
 
+  int _intOf(dynamic v) => v is num ? v.toInt() : int.tryParse('${v ?? ''}') ?? 0;
+
+  Widget _kv(String k, String v) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 3),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          SizedBox(
+              width: 96,
+              child: Text(k, style: const TextStyle(fontSize: 12.5, color: Colors.black54))),
+          Expanded(child: Text(v, style: const TextStyle(fontSize: 13))),
+        ]),
+      );
+
+  // شاشة الكارت: الاستهلاك والصلاحية والجلسات، ونفس أزرار الصف
+  Future<void> _openCard(CardItem row) async {
+    Map<String, dynamic> d;
+    try {
+      d = await widget.api.cardDetail(row.code);
+    } catch (e) {
+      widget.toast(e.toString(), error: true);
+      return;
+    }
+    if (!mounted) return;
+    final card = (d['card'] is Map)
+        ? CardItem.fromJson((d['card'] as Map).cast<String, dynamic>())
+        : row;
+    final sessions = ((d['sessions'] as List?) ?? [])
+        .map((e) => (e as Map).cast<String, dynamic>())
+        .toList();
+    final act = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(card.code, style: const TextStyle(fontFamily: 'monospace', fontSize: 18)),
+        content: SizedBox(
+          width: dlgW(ctx, 560),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: _statusColor(card.status).withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(11),
+                    ),
+                    child: Text(card.statusAr,
+                        style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.bold,
+                            color: _statusColor(card.status))),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(card.profileName,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 13, color: Colors.black87)),
+                  ),
+                ]),
+                const Divider(height: 18),
+                _kv('المستهلك', '${humanBytes(card.usedBytes)} · ${humanDuration(card.usedSec)}'),
+                _kv('المتبقي', card.remainLabel),
+                _kv('أول استخدام', humanSince(card.firstUsed)),
+                _kv('ينتهي', card.expiresAt > 0 ? humanSince(card.expiresAt) : 'بدون تاريخ'),
+                if (card.batch.isNotEmpty) _kv('الدفعة', card.batch),
+                if (card.note.isNotEmpty) _kv('ملاحظة', card.note),
+                const Divider(height: 18),
+                Text('الجلسات (${sessions.length})',
+                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
+                if (sessions.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 6),
+                    child: Text('مفيش جلسات مسجلة',
+                        style: TextStyle(fontSize: 12.5, color: Colors.black45)),
+                  )
+                else
+                  for (final s in sessions.take(10))
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Row(children: [
+                          Expanded(
+                            child: Text('${s['mac'] ?? ''}',
+                                style:
+                                    const TextStyle(fontFamily: 'monospace', fontSize: 12.5)),
+                          ),
+                          Text(s['active'] == true ? 'شغالة' : 'خلصت',
+                              style: TextStyle(
+                                  fontSize: 12,
+                                  color: s['active'] == true
+                                      ? const Color(0xFF177A45)
+                                      : Colors.black45)),
+                        ]),
+                        Text(
+                            'من ${humanSince(_intOf(s['start']))}'
+                            '${_intOf(s['ended']) > 0 ? ' · لـ ${humanSince(_intOf(s['ended']))}' : ''}'
+                            ' · استهلاك ${humanBytes(_intOf(s['last_bytes']))}',
+                            style: const TextStyle(fontSize: 12, color: Colors.black54)),
+                      ]),
+                    ),
+                if (sessions.length > 10)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text('و${sessions.length - 10} جلسة أقدم',
+                        style: const TextStyle(fontSize: 12, color: Colors.black45)),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, 'close'), child: const Text('إغلاق')),
+          TextButton(onPressed: () => Navigator.pop(ctx, 'renew'), child: const Text('تجديد')),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, 'toggle'),
+              child: Text(card.status == 'disabled' ? 'تفعيل' : 'تعطيل')),
+          TextButton(
+              style: TextButton.styleFrom(foregroundColor: Colors.red.shade700),
+              onPressed: () => Navigator.pop(ctx, 'delete'),
+              child: const Text('حذف')),
+        ],
+      ),
+    );
+    if (!mounted) return;
+    if (act == 'renew') await _renew(card);
+    if (act == 'toggle') await _toggle(card);
+    if (act == 'delete') await _delete(card);
+  }
+
   Future<void> _toggle(CardItem c) async {
     try {
       final disable = c.status != 'disabled';
@@ -1508,11 +1637,18 @@ class _CardsScreenState extends State<CardsScreen> {
                     ? const Center(
                         child: Text('مفيش كروت بالبحث ده',
                             style: TextStyle(color: Colors.black45, fontSize: 15)))
-                    : ListView.separated(
-                        padding: const EdgeInsets.only(bottom: 14),
-                        itemCount: _cards.length,
-                        separatorBuilder: (_, __) => const SizedBox(height: 8),
-                        itemBuilder: (ctx, i) => _narrowCard(_cards[i]),
+                    : RefreshIndicator(
+                        onRefresh: _load,
+                        child: ListView.separated(
+                          padding: const EdgeInsets.only(bottom: 14),
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          itemCount: _cards.length,
+                          separatorBuilder: (_, __) => const SizedBox(height: 8),
+                          itemBuilder: (ctx, i) => InkWell(
+                            onTap: () => _openCard(_cards[i]),
+                            child: _narrowCard(_cards[i]),
+                          ),
+                        ),
                       ),
           ),
         ],
@@ -1691,13 +1827,18 @@ class _CardsScreenState extends State<CardsScreen> {
                             ]),
                           ),
                           Expanded(
-                            child: ListView.separated(
+                            child: RefreshIndicator(
+                              onRefresh: _load,
+                              child: ListView.separated(
+                              physics: const AlwaysScrollableScrollPhysics(),
                               itemCount: _cards.length,
                               separatorBuilder: (_, __) =>
                                   const Divider(height: 1, color: Color(0xFFEEF2F6)),
                               itemBuilder: (ctx, i) {
                                 final c = _cards[i];
-                                return Padding(
+                                return InkWell(
+                                  onTap: () => _openCard(c),
+                                  child: Padding(
                                   padding:
                                       const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
                                   child: Row(children: [
@@ -1775,8 +1916,9 @@ class _CardsScreenState extends State<CardsScreen> {
                                       icon: const Icon(Icons.delete_outline, size: 18),
                                     ),
                                   ]),
-                                );
+                                ));
                               },
+                            ),
                             ),
                           ),
                         ]),

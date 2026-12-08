@@ -1032,6 +1032,91 @@ class _CardsScreenState extends State<CardsScreen> {
     }
   }
 
+  /// استيراد كروت قديمة: تلصق الأكواد وتختار الباقة، والسيرفر بيضيف الناقص بس
+  /// (المكرر بيترجع في skipped). الصلاحية بتبدأ من أول دخول، مش من الاستيراد.
+  Future<void> _import() async {
+    List<ProfileEntry> profiles;
+    try {
+      profiles = await widget.api.profiles();
+    } catch (e) {
+      widget.toast(e.toString(), error: true);
+      return;
+    }
+    if (!mounted) return;
+    if (profiles.isEmpty) {
+      widget.toast('اعمل بروفايل الأول عشان الكروت تاخد سرعتها وحدودها', error: true);
+      return;
+    }
+    final codes = TextEditingController();
+    final note = TextEditingController(text: 'كروت قديمة');
+    var profileId = profiles.first.profile.id;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: const Text('استيراد كروت قديمة'),
+          content: SizedBox(
+            width: 540,
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              DropdownButtonFormField<String>(
+                value: profileId,
+                decoration: _dec('الباقة اللي الكروت هتشتغل عليها'),
+                items: profiles
+                    .map((e) => DropdownMenuItem(
+                          value: e.profile.id,
+                          child: Text('${e.profile.name} — ${e.profile.speedLabel}'),
+                        ))
+                    .toList(),
+                onChanged: (v) {
+                  if (v != null) setLocal(() => profileId = v);
+                },
+              ),
+              const SizedBox(height: 10),
+              TextField(controller: note, decoration: _dec('ملاحظة')),
+              const SizedBox(height: 10),
+              TextField(
+                controller: codes,
+                maxLines: 8,
+                decoration: _dec('الأكواد — كل كود في سطر أو بينهم فاصلة',
+                    hint: '12345678\n87654321'),
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'الصلاحية بتبدأ من أول دخول للكارت، والاستهلاك القديم مش بينتقل. '
+                'لو عندك أكواد لباقات مختلفة، اعملهم استيراد لكل باقة لوحدها.',
+                style: TextStyle(fontSize: 11.5, color: Colors.black45),
+              ),
+            ]),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('استورد')),
+          ],
+        ),
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final list = parseCodeList(codes.text);
+    if (list.isEmpty) {
+      widget.toast('مفيش أكواد في الخانة', error: true);
+      return;
+    }
+    setState(() => _loading = true);
+    try {
+      final r = await widget.api.importCards(
+          profileId: profileId, codes: list, note: note.text.trim());
+      final added = (r['added_count'] as num?)?.toInt() ??
+          ((r['added'] as List?)?.length ?? 0);
+      final skipped = (r['skipped'] as List?)?.length ?? 0;
+      widget.toast('اتضاف $added كارت' + (skipped > 0 ? ' · $skipped كان موجود' : ''));
+      widget.onChanged();
+      await _load();
+    } catch (e) {
+      if (mounted) setState(() => _loading = false);
+      widget.toast(e.toString(), error: true);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final filters = {'all': 'الكل', 'new': 'جديد', 'active': 'نشط', 'used': 'خلص', 'disabled': 'معطل'};
@@ -1073,6 +1158,12 @@ class _CardsScreenState extends State<CardsScreen> {
               onPressed: _disableExpired,
               icon: const Icon(Icons.auto_delete_outlined, size: 16),
               label: const Text('عطّل المنتهية', style: TextStyle(fontSize: 12.5)),
+            ),
+            const SizedBox(width: 10),
+            OutlinedButton.icon(
+              onPressed: _import,
+              icon: const Icon(Icons.playlist_add, size: 16),
+              label: const Text('استيراد كروت', style: TextStyle(fontSize: 12.5)),
             ),
             const SizedBox(width: 10),
             OutlinedButton.icon(

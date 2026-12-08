@@ -334,6 +334,13 @@ String kbpsToMbps(int kbps) {
   return m >= 10 ? m.toStringAsFixed(0) : m.toStringAsFixed(m == m.roundToDouble() ? 0 : 1);
 }
 
+/// تقسيم الأكواد الملصوقة في خانة الاستيراد: سطر جديد، فاصلة، فاصلة منقوطة، أو مسافة.
+List<String> parseCodeList(String raw) => raw
+    .split(RegExp(r'[\s,;]+'))
+    .map((e) => e.trim())
+    .where((e) => e.isNotEmpty)
+    .toList();
+
 String humanBytes(int bytes) {
   if (bytes < 0) return 'بدون حد';
   const mb = 1024 * 1024;

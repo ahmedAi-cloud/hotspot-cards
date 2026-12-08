@@ -385,7 +385,7 @@ func (s *Server) portalLogin(st Settings, info fasInfo, tid, errMsg string) stri
 	}
 	b.WriteString(`<button type="button" class="back" onclick="location.href='/status'">شوف استهلاكي</button>`)
 	if vars["portal"] != "" {
-		fmt.Fprintf(&b, `<div class="note">تحفّظ العنوان ده عشان تشوف استهلاكك في أي وقت: <b dir="ltr">%s</b></div>`, vars["portal"])
+		fmt.Fprintf(&b, `<div class="note">العنوان ده بيوريك استهلاكك في أي وقت: <b dir="ltr">%s</b></div>`, vars["portal"])
 	}
 	if st.Phone != "" {
 		fmt.Fprintf(&b, `<div class="note">للاشتراك أو الاستفسار: %s</div>`, vars["phone"])

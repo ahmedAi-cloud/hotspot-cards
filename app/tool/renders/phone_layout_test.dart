@@ -282,4 +282,29 @@ void main() {
           matchesGoldenFile('goldens/phone-17-notch-drawer.png'));
     }, () => _client());
   });
+
+  // الويندوز لازم يفضل زي ما هو — الرندر ده بيتأكد إن شريط الأزرار مش بيعوم
+  testWidgets('رندر شاشات الويندوز', (tester) async {
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    tester.view.physicalSize = const Size(1280, 800);
+
+    await http.runWithClient(() async {
+      await tester.pumpWidget(_app());
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pumpAndSettle(const Duration(milliseconds: 100));
+
+      await tester.tap(find.text('الكروت').first);
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle(const Duration(milliseconds: 100));
+      await expectLater(find.byType(MaterialApp),
+          matchesGoldenFile('goldens/desk-1-cards-1280.png'));
+
+      tester.view.physicalSize = const Size(1024, 700);
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle(const Duration(milliseconds: 100));
+      await expectLater(find.byType(MaterialApp),
+          matchesGoldenFile('goldens/desk-2-cards-1024.png'));
+    }, () => _client());
+  });
 }

@@ -193,6 +193,33 @@ class Api {
 
   Future<void> deleteCard(String code) => _send('DELETE', '/api/cards/$code');
 
+  /// مسح كل الكروت اللي عدّت صلاحيتها. بيمسحهم واحد واحد بالـ DELETE الموجود،
+  /// فمش محتاج أي حاجة جديدة على السيرفر.
+  Future<({int deleted, int failed})> deleteExpired(
+      {void Function(int done, int total)? onProgress}) async {
+    var deleted = 0;
+    var failed = 0;
+    final total = await cardsTotal(status: 'expired');
+    while (true) {
+      final page = await cards(status: 'expired', limit: 200);
+      if (page.isEmpty) break;
+      var progressed = false;
+      for (final c in page) {
+        try {
+          await deleteCard(c.code);
+          deleted++;
+          progressed = true;
+        } catch (_) {
+          failed++;
+        }
+        onProgress?.call(deleted, total);
+      }
+      // لو ولا كارت اتمسح في اللفة دي، نخرج بدل ما نلفّ على الفاضي
+      if (!progressed) break;
+    }
+    return (deleted: deleted, failed: failed);
+  }
+
   /// تجديد كارت: استهلاك صفر وصلاحية من دلوقتي
   Future<void> renewCard(String code, {String mac = ''}) => _send(
       'POST', '/api/cards/$code/renew${mac.isEmpty ? '' : '?mac=${Uri.encodeComponent(mac)}'}');

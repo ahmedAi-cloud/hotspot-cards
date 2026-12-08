@@ -1188,6 +1188,54 @@ class _CardsScreenState extends State<CardsScreen> {
     }
   }
 
+  // مسح الكروت المنتهية نهائي — بيعدّهم الأول ويعرض العدد في التأكيد
+  Future<void> _clearExpired() async {
+    int total;
+    try {
+      total = await widget.api.cardsTotal(status: 'expired');
+    } catch (e) {
+      widget.toast(e.toString(), error: true);
+      return;
+    }
+    if (!mounted) return;
+    if (total == 0) {
+      widget.toast('مفيش كروت منتهية');
+      return;
+    }
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('مسح الكروت المنتهية'),
+        content: SizedBox(
+          width: dlgW(ctx, 460),
+          child: Text(
+              'فيه $total كارت منتهي. المسح نهائي ومش هينفع ترجعه.\nالكروت الجديدة والشغالة مش هتتأثر.'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('امسح'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    setState(() => _loading = true);
+    try {
+      final r = await widget.api.deleteExpired();
+      widget.toast(r.failed == 0
+          ? 'اتمسح ${r.deleted} كارت'
+          : 'اتمسح ${r.deleted} كارت، و${r.failed} فشلوا');
+      widget.onChanged();
+      await _load();
+    } catch (e) {
+      if (mounted) setState(() => _loading = false);
+      widget.toast(e.toString(), error: true);
+    }
+  }
+
   Future<void> _renew(CardItem c) async {
     final ok = await showDialog<bool>(
       context: context,
@@ -1410,7 +1458,7 @@ class _CardsScreenState extends State<CardsScreen> {
               child: OutlinedButton.icon(
                 onPressed: _import,
                 icon: const Icon(Icons.playlist_add, size: 16),
-                label: const Text('استيراد', style: TextStyle(fontSize: 12)),
+                label: const Text('استيراد', style: TextStyle(fontSize: 12.5)),
               ),
             ),
             const SizedBox(width: 6),
@@ -1418,15 +1466,26 @@ class _CardsScreenState extends State<CardsScreen> {
               child: OutlinedButton.icon(
                 onPressed: _export,
                 icon: const Icon(Icons.grid_on, size: 16),
-                label: const Text('تصدير', style: TextStyle(fontSize: 12)),
+                label: const Text('تصدير', style: TextStyle(fontSize: 12.5)),
+              ),
+            ),
+          ]),
+          const SizedBox(height: 6),
+          Row(children: [
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: _disableExpired,
+                icon: const Icon(Icons.auto_delete_outlined, size: 16),
+                label: const Text('عطّل المنتهية', style: TextStyle(fontSize: 12.5)),
               ),
             ),
             const SizedBox(width: 6),
             Expanded(
               child: OutlinedButton.icon(
-                onPressed: _disableExpired,
-                icon: const Icon(Icons.auto_delete_outlined, size: 16),
-                label: const Text('عطّل المنتهية', style: TextStyle(fontSize: 11.5)),
+                onPressed: _clearExpired,
+                icon: const Icon(Icons.delete_sweep_outlined, size: 16),
+                style: OutlinedButton.styleFrom(foregroundColor: Colors.red.shade700),
+                label: const Text('امسح المنتهية', style: TextStyle(fontSize: 12.5)),
               ),
             ),
           ]),
@@ -1532,7 +1591,12 @@ class _CardsScreenState extends State<CardsScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(children: [
+          // الشريط واسع؛ لو الشباك ضاق بنمرّره أفقي بدل شرايط الـ overflow
+          LayoutBuilder(builder: (ctx, cons) => SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: SizedBox(
+              width: cons.maxWidth < 1240 ? 1240 : cons.maxWidth,
+              child: Row(children: [
             SizedBox(
               width: 260,
               child: TextField(
@@ -1568,6 +1632,13 @@ class _CardsScreenState extends State<CardsScreen> {
             ),
             const SizedBox(width: 10),
             OutlinedButton.icon(
+              onPressed: _clearExpired,
+              icon: const Icon(Icons.delete_sweep_outlined, size: 16),
+              style: OutlinedButton.styleFrom(foregroundColor: Colors.red.shade700),
+              label: const Text('امسح المنتهية', style: TextStyle(fontSize: 12.5)),
+            ),
+            const SizedBox(width: 10),
+            OutlinedButton.icon(
               onPressed: _import,
               icon: const Icon(Icons.playlist_add, size: 16),
               label: const Text('استيراد كروت', style: TextStyle(fontSize: 12.5)),
@@ -1581,6 +1652,7 @@ class _CardsScreenState extends State<CardsScreen> {
             const SizedBox(width: 10),
             _pager(),
           ]),
+          ))),
           const SizedBox(height: 10),
           if (_error != null)
             Padding(

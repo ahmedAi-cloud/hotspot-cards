@@ -140,18 +140,21 @@ MockClient _client() => MockClient((req) async {
             ],
           });
         case '/api/cards':
-          return _json({
-            'ok': true,
-            'total': 45,
-            'cards': [
-              _card('48392017', 'new', 'جديد', 0, 'باقي 3 أيام'),
-              _card('77120394', 'active', 'نشط', 180 * 1024 * 1024, 'باقي 2 أيام'),
-              _card('10558220', 'used', 'خلص', 1024 * 1024 * 1024, 'خلص'),
-              _card('90211476', 'disabled', 'معطل', 0, 'باقي 3 أيام'),
-            ],
-          });
+          final q = (req.url.queryParameters['q'] ?? '').trim();
+          final all = [
+            _card('48392017', 'new', 'جديد', 0, 'باقي 3 أيام'),
+            _card('77120394', 'active', 'نشط', 180 * 1024 * 1024, 'باقي 2 أيام'),
+            _card('10558220', 'used', 'خلص', 1024 * 1024 * 1024, 'خلص'),
+            _card('90211476', 'disabled', 'معطل', 0, 'باقي 3 أيام'),
+            _card('30509132', 'new', 'جديد', 0, 'باقي 3 أيام'),
+          ];
+          final list = q.isEmpty
+              ? all
+              : all.where((c) => (c['code'] as String).contains(q)).toList();
+          return _json({'ok': true, 'total': q.isEmpty ? 45 : list.length, 'cards': list});
         case '/api/cards/total':
-          return _json({'ok': true, 'total': 45});
+          final q = (req.url.queryParameters['q'] ?? '').trim();
+          return _json({'ok': true, 'total': q.isEmpty ? 45 : 1});
         case '/api/profiles':
           return _json({
             'ok': true,
@@ -291,6 +294,18 @@ void main() {
       await expectLater(
           find.byType(MaterialApp), matchesGoldenFile('goldens/phone-6-import.png'));
       await tester.tap(find.text('إلغاء').first);
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle(const Duration(milliseconds: 100));
+
+      // البحث بيفلتر القايمة: السطر لازم يقول «1 من 45» مش يبان كأن الكروت راحت
+      await tab('الكروت', 'phone-5b-cards-all.png');
+      await tester.enterText(find.byType(TextField).first, '30509132');
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle(const Duration(milliseconds: 100));
+      await expectLater(find.byType(MaterialApp),
+          matchesGoldenFile('goldens/phone-19-cards-filtered.png'));
+      await tester.tap(find.text('امسح البحث').first);
       await tester.pump(const Duration(milliseconds: 300));
       await tester.pumpAndSettle(const Duration(milliseconds: 100));
 

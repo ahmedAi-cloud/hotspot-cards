@@ -363,12 +363,13 @@ func (s *Server) handleCardsImport(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "بيانات غلط")
 		return
 	}
-	added, skipped, err := s.store.ImportCards(in.ProfileID, in.Codes, in.Note)
+	added, updated, skipped, err := s.store.ImportCards(in.ProfileID, in.Codes, in.Note)
 	if err != nil {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	writeJSON(w, 200, map[string]any{"ok": true, "added": added, "skipped": skipped, "added_count": len(added)})
+	writeJSON(w, 200, map[string]any{"ok": true, "added": added, "updated": updated, "skipped": skipped,
+		"added_count": len(added), "updated_count": len(updated)})
 }
 
 // handleCardsByBatch: إعادة طبع باتش كامل من غير ما البرنامج يفتكر الأكواد في الذاكرة

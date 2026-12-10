@@ -131,7 +131,7 @@ func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request) {
 			profSkip++
 		}
 	}
-	added, skipped := 0, 0
+	added, updated, skipped := 0, 0, 0
 	byProfile := map[string][]string{}
 	for _, c := range req.Cards {
 		if !known[c.ProfileID] || c.Code == "" {
@@ -141,16 +141,17 @@ func (s *Server) handleRestore(w http.ResponseWriter, r *http.Request) {
 		byProfile[c.ProfileID] = append(byProfile[c.ProfileID], c.Code)
 	}
 	for pid, codes := range byProfile {
-		a, sk, err := s.store.ImportCards(pid, codes, "استرجاع")
+		a, u, sk, err := s.store.ImportCards(pid, codes, "استرجاع")
 		if err != nil {
 			skipped += len(codes)
 			continue
 		}
 		added += len(a)
+		updated += len(u)
 		skipped += len(sk)
 	}
 	writeJSON(w, 200, map[string]any{
 		"ok": true, "profiles_added": profAdd, "profiles_skipped": profSkip,
-		"cards_added": added, "cards_skipped": skipped,
+		"cards_added": added, "cards_updated": updated, "cards_skipped": skipped,
 	})
 }

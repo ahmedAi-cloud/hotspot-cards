@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -99,24 +100,38 @@ type Store struct {
 	db                  DB
 	dirty               bool
 	lastErr             string
+	cardCount           int   // عدد الكروت آخر مرة اتكتبت على القرص
+	lastSnap            int64 // آخر نسخة أمان مؤرخة
 }
 
 func NewStore(path string) (*Store, error) {
 	s := &Store{path: path}
 	s.db = DB{Version: 1, Cards: map[string]*Card{}, Sessions: map[string]*Session{}}
 	b, err := os.ReadFile(path)
-	if err == nil {
-		if uerr := json.Unmarshal(b, &s.db); uerr != nil {
-			ok := false
-			if bb, berr := os.ReadFile(path + ".bak"); berr == nil {
-				if json.Unmarshal(bb, &s.db) == nil {
-					ok = true
-					s.recoveredFromBackup = true
-				}
+	if err != nil {
+		// الملف نفسه مش موجود (مش تالف). زمان كنا بنبدأ فاضي ونسكت، وده اللي
+		// ضيّع قائمة كروت كاملة. دلوقتي: النسخة الاحتياطية الأول، ولو مفيش،
+		// سطر واضح في اللوج عشان تبان من أول دقيقة.
+		if bb, berr := os.ReadFile(path + ".bak"); berr == nil {
+			if json.Unmarshal(bb, &s.db) == nil {
+				s.recoveredFromBackup = true
+				s.dirty = true
+				log.Printf("تحذير: %s مش موجود — اشتغلت من النسخة الاحتياطية %s.bak", path, path)
 			}
-			if !ok {
-				return nil, fmt.Errorf("قاعدة البيانات تالفة: %w", uerr)
+		}
+		if !s.recoveredFromBackup {
+			log.Printf("تحذير: مفيش قاعدة بيانات على %s — بدأت بقاعدة فاضية", path)
+		}
+	} else if uerr := json.Unmarshal(b, &s.db); uerr != nil {
+		ok := false
+		if bb, berr := os.ReadFile(path + ".bak"); berr == nil {
+			if json.Unmarshal(bb, &s.db) == nil {
+				ok = true
+				s.recoveredFromBackup = true
 			}
+		}
+		if !ok {
+			return nil, fmt.Errorf("قاعدة البيانات تالفة: %w", uerr)
 		}
 	}
 	if s.db.Cards == nil {
@@ -133,6 +148,7 @@ func NewStore(path string) (*Store, error) {
 		s.db.Settings.NetName = "شبكة الواي فاي"
 		s.dirty = true
 	}
+	s.cardCount = len(s.db.Cards)
 	if s.dirty {
 		if err := s.saveLocked(); err != nil {
 			return nil, err
@@ -151,6 +167,15 @@ func seedProfiles() []Profile {
 }
 
 func (s *Store) saveLocked() error {
+	// حماية من الفقدان: قبل أي حفظ هيقلل عدد الكروت بشكل فاضح، أو كل ساعة،
+	// بنكتب نسخة مؤرخة — عشان أي حالة بايظة يبقى ليها رجوع مش 30 ثانية بس.
+	now := time.Now().Unix()
+	drop := s.cardCount > 0 && len(s.db.Cards) < s.cardCount &&
+		s.cardCount-len(s.db.Cards) >= 5 && len(s.db.Cards)*10 < s.cardCount*7
+	if drop || now-s.lastSnap > 3600 {
+		s.snapshotLocked()
+		s.lastSnap = now
+	}
 	tmp := s.path + ".tmp"
 	b, err := json.MarshalIndent(&s.db, "", " ")
 	if err != nil {
@@ -167,8 +192,52 @@ func (s *Store) saveLocked() error {
 	if err := os.Rename(tmp, s.path); err != nil {
 		return err
 	}
+	s.cardCount = len(s.db.Cards)
 	s.dirty = false
 	return nil
+}
+
+// snapshotLocked: نسخة مؤرخة من قاعدة البيانات جنبها، وآخر 20 نسخة بس.
+// بناخد نسخة الملف اللي على القرص (آخر حالة سليمة) مش اللي في الذاكرة،
+// عشان لما الحفظ الجديد يقلل الكروت تفضل النسخة فيها الكروت القديمة.
+func (s *Store) snapshotLocked() {
+	b, err := os.ReadFile(s.path)
+	if err != nil {
+		if len(s.db.Cards) == 0 {
+			return // قاعدة فاضية جديدة: مفيش حاجة تستاهل نسخة
+		}
+		b, err = json.MarshalIndent(&s.db, "", " ")
+		if err != nil {
+			return
+		}
+	}
+	name := fmt.Sprintf("%s.snap-%d", s.path, time.Now().Unix())
+	if werr := os.WriteFile(name, b, 0o600); werr != nil {
+		log.Printf("تحذير: مش قادر أكتب نسخة أمان %s: %v", name, werr)
+		return
+	}
+	log.Printf("نسخة أمان من قاعدة البيانات: %s", name)
+	s.pruneSnapshotsLocked()
+}
+
+func (s *Store) pruneSnapshotsLocked() {
+	dir := filepath.Dir(s.path)
+	base := filepath.Base(s.path) + ".snap-"
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	names := make([]string, 0, len(ents))
+	for _, e := range ents {
+		if !e.IsDir() && strings.HasPrefix(e.Name(), base) {
+			names = append(names, e.Name())
+		}
+	}
+	sort.Strings(names) // الاسم فيه التوقيت، فالترتيب من الأقدم للأحدث
+	for len(names) > 20 {
+		_ = os.Remove(filepath.Join(dir, names[0]))
+		names = names[1:]
+	}
 }
 
 func (s *Store) Save() error {
@@ -492,7 +561,7 @@ func (s *Store) GenerateCards(profileID string, count int, batch, note string) (
 }
 
 // ImportCards adds existing printed codes (keeps their text as-is).
-func (s *Store) ImportCards(profileID string, codes []string, note string) (added []string, skipped []string, err error) {
+func (s *Store) ImportCards(profileID string, codes []string, note string) (added, updated, skipped []string, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	ok := false
@@ -502,13 +571,13 @@ func (s *Store) ImportCards(profileID string, codes []string, note string) (adde
 		}
 	}
 	if !ok {
-		return nil, nil, errors.New("البروفايل مش موجود")
+		return nil, nil, nil, errors.New("البروفايل مش موجود")
 	}
 	if len(codes) == 0 {
-		return nil, nil, errors.New("مفيش أكواد")
+		return nil, nil, nil, errors.New("مفيش أكواد")
 	}
 	if len(codes) > 5000 {
-		return nil, nil, errors.New("أقصى عدد في المرة 5000 كود")
+		return nil, nil, nil, errors.New("أقصى عدد في المرة 5000 كود")
 	}
 	now := time.Now().Unix()
 	for _, raw := range codes {
@@ -517,14 +586,25 @@ func (s *Store) ImportCards(profileID string, codes []string, note string) (adde
 			continue
 		}
 		key := normalizeCode(code)
-		if _, exists := s.db.Cards[key]; exists {
+		if c, exists := s.db.Cards[key]; exists {
+			// كارت موجود: بنحدّث باقته وملاحظته بس لو لسه ما استخدمش.
+			// كارت اشتغل أو عليه استهلاك ما بنلمسوش — ده كارت عميل مدفوع،
+			// وتغيير باقته في نص الجلسة بيكسر حدوده. بيترجع في «موجود».
+			if c.FirstUsed == 0 && (c.ProfileID != profileID || (note != "" && c.Note != note)) {
+				c.ProfileID = profileID
+				if note != "" {
+					c.Note = note
+				}
+				updated = append(updated, code)
+				continue
+			}
 			skipped = append(skipped, code)
 			continue
 		}
 		s.db.Cards[key] = &Card{Code: code, ProfileID: profileID, Batch: "مستورد", Note: note, CreatedAt: now}
 		added = append(added, code)
 	}
-	return added, skipped, s.saveLocked()
+	return added, updated, skipped, s.saveLocked()
 }
 
 // RenewCard: بيفتح الكارت من جديد — استهلاك صفر وصلاحية من دلوقتي.

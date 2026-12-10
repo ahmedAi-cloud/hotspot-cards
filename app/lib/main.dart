@@ -1097,6 +1097,7 @@ class _CardsScreenState extends State<CardsScreen> {
   String _status = 'all';
   List<CardItem> _cards = [];
   int _total = 0;
+  int _allTotal = 0; // العدد كله من غير بحث ولا فلتر
   int _offset = 0;
   static const int _pageSize = 200;
   bool _loading = true;
@@ -1108,16 +1109,21 @@ class _CardsScreenState extends State<CardsScreen> {
     _load();
   }
 
+  bool get _filterActive => _q.text.trim().isNotEmpty || _status != 'all';
+
   Future<void> _load() async {
     setState(() => _loading = true);
     try {
       final cards = await widget.api.cards(
           q: _q.text.trim(), status: _status, limit: _pageSize, offset: _offset);
       final total = await widget.api.cardsTotal(q: _q.text.trim(), status: _status);
+      // العدد الكلي برضه، عشان السطر يقول «1 من 24» بدل ما الفلتر يبان كأنه مسح
+      final all = _filterActive ? await widget.api.cardsTotal() : total;
       if (!mounted) return;
       setState(() {
         _cards = cards;
         _total = total;
+        _allTotal = all;
         _error = null;
         _loading = false;
       });
@@ -1128,6 +1134,32 @@ class _CardsScreenState extends State<CardsScreen> {
         _loading = false;
       });
     }
+  }
+
+  // سطر العدد: بيقول صريح لما البحث أو الفلتر بيقلّل اللي معروض
+  Widget _countLine() {
+    final filtered = _filterActive;
+    return Row(mainAxisSize: MainAxisSize.min, children: [
+      Text(filtered ? '$_total من $_allTotal كارت' : '$_total كارت',
+          style: const TextStyle(fontSize: 12.5, color: Colors.black54)),
+      if (filtered) ...[
+        const SizedBox(width: 4),
+        TextButton(
+          onPressed: () {
+            _q.clear();
+            setState(() {
+              _status = 'all';
+              _offset = 0;
+            });
+            _load();
+          },
+          style: TextButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              padding: const EdgeInsets.symmetric(horizontal: 6)),
+          child: const Text('امسح البحث', style: TextStyle(fontSize: 12)),
+        ),
+      ],
+    ]);
   }
 
   // تنقل بين صفحات الكروت — القائمة مش بتتقص على أول 300
@@ -1513,6 +1545,7 @@ class _CardsScreenState extends State<CardsScreen> {
               ),
               const SizedBox(height: 8),
               const Text(
+                'الاستيراد بيضيف على الكروت اللي موجودة، مش بيستبدلها. '
                 'الصلاحية بتبدأ من أول دخول للكارت، والاستهلاك القديم مش بينتقل. '
                 'لو عندك أكواد لباقات مختلفة، اعملهم استيراد لكل باقة لوحدها.',
                 style: TextStyle(fontSize: 11.5, color: Colors.black45),
@@ -1538,8 +1571,14 @@ class _CardsScreenState extends State<CardsScreen> {
           profileId: profileId, codes: list, note: note.text.trim());
       final added = (r['added_count'] as num?)?.toInt() ??
           ((r['added'] as List?)?.length ?? 0);
+      final updated = (r['updated_count'] as num?)?.toInt() ??
+          ((r['updated'] as List?)?.length ?? 0);
       final skipped = (r['skipped'] as List?)?.length ?? 0;
-      widget.toast('اتضاف $added كارت' + (skipped > 0 ? ' · $skipped كان موجود' : ''));
+      widget.toast([
+        'اتضاف $added كارت',
+        if (updated > 0) 'اتحدّث $updated',
+        if (skipped > 0) '$skipped كان موجود',
+      ].join(' · '));
       widget.onChanged();
       await _load();
     } catch (e) {
@@ -1620,8 +1659,7 @@ class _CardsScreenState extends State<CardsScreen> {
           ]),
           const SizedBox(height: 4),
           Row(children: [
-            Text('$_total كارت', style: const TextStyle(fontSize: 12.5, color: Colors.black54)),
-            const Spacer(),
+            Expanded(child: _countLine()),
             _pager(),
           ]),
           if (_error != null)
@@ -1759,7 +1797,7 @@ class _CardsScreenState extends State<CardsScreen> {
               const SizedBox(width: 6),
             ],
             const Spacer(),
-            Text('$_total كارت', style: const TextStyle(fontSize: 13, color: Colors.black54)),
+            _countLine(),
             const SizedBox(width: 10),
             OutlinedButton.icon(
               onPressed: _disableExpired,

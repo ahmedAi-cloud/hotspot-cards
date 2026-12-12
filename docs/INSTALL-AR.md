@@ -34,8 +34,13 @@
    بيعمل عليه url-encode، وبيبعت `binauth_log.sh` بنداء `auth_client`
    (المعاملات: method, mac, redir, useragent, ip, token, custom — `src/http_microhttpd.c:196`).
 2. `binauth_log.sh` بيحمّل سكربتنا من `custombinauth` (سطر 296-303) — بشرط `exitlevel = 0`.
-3. سكربتنا بيفك url-encode وبعدها base64url، ويحدد الخمسة متغيرات:
+3. سكربتنا بيفك url-encode بس (مش base64) ويحدد الخمسة متغيرات:
    `sessiontimeout upload_rate download_rate upload_quota download_quota`.
+   كنا ببعت الـcustom base64url زي أمثلة openNDS الرسمية، لكن فك الـbase64
+   جوه binauth.sh بينده الأمر الخارجي `base64 -d`، ومش كل صورة OpenWrt فيه
+   الأمر ده مثبّت — لو مفقود، الفك بيفشل بصمت وbinauth.sh مبيلاقي حدود يطبّقها
+   (العميل بيتوثّق بسرعة كاملة من غير أي limit). بنبعته خام دلوقتي عشان
+   binauth.sh ميعتمدش على أمر برّه ممكن ميكونش موجود.
 4. `binauth_log.sh` بيطبعهم على stdout (سطر 340)، وopenNDS بيقراهم بـ
    `sscanf("%d %llu %llu %llu %llu")` (`src/http_microhttpd.c:213`) وبيحفظهم للجلسة.
 5. **ممنوع** أي `exit` أو نداء `ndsctl` جوه سكربت BinAuth: openNDS ماسك قفل ndsctl

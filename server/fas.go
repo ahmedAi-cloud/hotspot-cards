@@ -432,10 +432,14 @@ func gatewayHost(info fasInfo) string {
 }
 
 // encodeCustom: openNDS بياخد custom من الـ query وبيعمل عليه url-encode قبل ما
-// يديه لـ BinAuth، وأمثلته الرسمية بتبعت الـ custom base64. بنستخدم base64url
-// من غير padding عشان مفيش + أو / أو = تتلخبط في الـ URL.
+// يديه لـ BinAuth. كنا بنبعته base64url زي أمثلة openNDS الرسمية، لكن فك
+// الـbase64 في binauth.sh بينده الأمر الخارجي "base64 -d"، ومش كل صورة
+// OpenWrt فيها الأمر ده مثبّت (مفيش busybox applet ليه ولا openssl) — فلو
+// مش موجود، الفك بيفشل بصمت وbinauth.sh مبيلاقيش hc1 يطبّق منه الحدود،
+// فالعميل بيتوثّق من غير أي rate limit أو quota. بنبعته خام (url-encoded
+// بس) عشان نتجنب الاعتماد على أمر برّه ممكن ميكونش موجود على الراوتر.
 func encodeCustom(custom string) string {
-	return base64.RawURLEncoding.EncodeToString([]byte(custom))
+	return custom
 }
 
 // ndsAuthURL: عنوان openNDS اللي بيأكد الجلسة بنفسه (fas_secure_enabled=1)

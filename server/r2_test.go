@@ -101,7 +101,8 @@ func TestLoginRedirectsToOpenNDSWithRhid(t *testing.T) {
 	if !strings.Contains(page, "192.168.1.1/opennds_auth/?tok=") {
 		t.Fatal("الredirect مش رايح على gatewayaddress+authdir")
 	}
-	// الـ custom بيتبعت base64url (زي أمثلة openNDS)، وبنفكها زي ما binauth.sh بيفكها
+	// الـ custom بيتبعت خام (url-encoded بس، من غير base64) عشان binauth.sh
+	// ميعتمدش على أمر "base64 -d" ممكن ميكونش موجود على الراوتر
 	m := regexp.MustCompile(`custom=([^"&\s>]+)`).FindStringSubmatch(page)
 	if m == nil {
 		t.Fatalf("مفيش custom في الصفحة: %s", page[:300])
@@ -110,15 +111,11 @@ func TestLoginRedirectsToOpenNDSWithRhid(t *testing.T) {
 	if un, uerr := url.QueryUnescape(raw); uerr == nil {
 		raw = un
 	}
-	dec, derr := base64.RawURLEncoding.DecodeString(raw)
-	if derr != nil {
-		dec, derr = base64.URLEncoding.DecodeString(raw)
+	if !strings.HasPrefix(raw, "hc1|") {
+		t.Fatalf("custom مش hc1: %q", raw)
 	}
-	if derr != nil || !strings.HasPrefix(string(dec), "hc1|") {
-		t.Fatalf("custom مش hc1: %q (%v)", string(dec), derr)
-	}
-	if n := len(strings.Split(string(dec), "|")); n != 7 {
-		t.Fatalf("custom فيه %d حقول بدل 7: %q", n, string(dec))
+	if n := len(strings.Split(raw, "|")); n != 7 {
+		t.Fatalf("custom فيه %d حقول بدل 7: %q", n, raw)
 	}
 	// المسار الأساسي مش بينده ndsctl auth
 	if calls := readCalls(t, s); strings.HasPrefix(strings.TrimSpace(calls), "auth ") {

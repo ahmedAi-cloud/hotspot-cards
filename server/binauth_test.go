@@ -47,14 +47,18 @@ func wantLine(t *testing.T, out, want string) {
 	}
 }
 
-// المسار الحقيقي: صفحتنا بتبعته base64url وopenNDS بيعمل عليه url-encode
-func TestBinAuthBase64URLFromRealFAS(t *testing.T) {
+// المسار الحقيقي: صفحتنا بتبعت custom خام (مش base64) وopenNDS بيعمل عليه url-encode
+func TestBinAuthRealFASPath(t *testing.T) {
 	custom := encodeCustom(customField(Session{RateUp: 2048, RateDown: 10240,
 		QuotaUpKB: 1048576, QuotaDnKB: 1048576, LimitSec: 3600}, "09109164"))
 	wantLine(t, runBinAuth(t, custom), "3600 2048 10240 1048576 1048576")
 }
 
-// نفس الحاجة بعد ما openNDS يعمل url-encode
+// مسار احتياطي قديم (base64url) لسه موجود في binauth.sh لو حد استخدمه، لكنه
+// بيعتمد على أمر "base64 -d" الخارجي — ده مش مضمون على كل صورة OpenWrt (ده
+// أصل المشكلة اللي حصلت فعليًا: عميل حقيقي اتوثّق من غير أي rate limit لإن
+// الراوتر مفيهوش base64. المسار الحقيقي بقى TestBinAuthRealFASPath فوق،
+// اللي ميعتمدش على الأمر ده أصلاً).
 func TestBinAuthURLEncodedBase64(t *testing.T) {
 	custom := "aGMxfDA5MTA5MTY0fDIwNDh8MTAyNDB8MTA0ODU3NnwxMDQ4NTc2fDYw"
 	wantLine(t, runBinAuth(t, custom), "60 2048 10240 1048576 1048576")

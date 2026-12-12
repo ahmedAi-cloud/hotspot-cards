@@ -25,11 +25,13 @@ DB = "/tmp/stub/test.db.json"
 fails = []
 
 def decode_custom(page):
-    """بيقرا custom من الرابط ويفك url-encode وbase64url زي ما openNDS بيعمل."""
+    """بيقرا custom من الرابط ويفك url-encode، زي binauth.sh: خام الأول، وbase64url احتياطي."""
     m = re.search(r'custom=([^"&\s>]+)', page)
     if not m:
         return None
     v = urllib.parse.unquote(m.group(1))
+    if "hc1" in v:
+        return v
     try:
         raw = base64.urlsafe_b64decode(v + "=" * (-len(v) % 4)).decode()
         if "hc1" in raw:

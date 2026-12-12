@@ -11,9 +11,14 @@ func (s *Server) reconcile(clients map[string]ndsClient, now int64, deauth func(
 		present[macU] = true
 		sess, ok := s.store.SessionByMACAny(macU)
 		if !ok {
-			// عميل موثّق في openNDS من غير جلسة عندنا: توثيق من بره صفحتنا.
-			// لو سبناه بيدخل من غير ما نعدّ استهلاكه، يعني إنترنت مجاني بكارت واحد.
-			s.dropOrphan(macU, now, deauth)
+			// عميل موثّق فعليًا (state=Authenticated) في openNDS من غير جلسة عندنا:
+			// توثيق من بره صفحتنا. لو سبناه بيدخل من غير ما نعدّ استهلاكه، يعني
+			// إنترنت مجاني بكارت واحد. أما "Preauthenticated"/غيرها فده مستخدم
+			// لسه واقف في صفحة الدخول من غير ما يسجّل كارت — ده طبيعي، مش يتيم،
+			// وopenNDS نفسه بيمنعه من الإنترنت لحد ما يسجّل.
+			if c.State == "Authenticated" {
+				s.dropOrphan(macU, now, deauth)
+			}
 			continue
 		}
 		s.store.MarkSeen(sess.ID)

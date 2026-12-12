@@ -16,8 +16,8 @@ func TestReconcileDropsOrphanAndChargesSession(t *testing.T) {
 	}
 	now := time.Now().Unix()
 	clients := map[string]ndsClient{
-		"AA:BB:CC:00:09:01": {MAC: "AA:BB:CC:00:09:01", SessionSt: "0", Download: "1024", Upload: "0"},
-		"AA:BB:CC:00:09:02": {MAC: "AA:BB:CC:00:09:02", SessionSt: "0", Download: "1024", Upload: "0"},
+		"AA:BB:CC:00:09:01": {MAC: "AA:BB:CC:00:09:01", State: "Authenticated", SessionSt: "0", Download: "1024", Upload: "0"},
+		"AA:BB:CC:00:09:02": {MAC: "AA:BB:CC:00:09:02", State: "Authenticated", SessionSt: "0", Download: "1024", Upload: "0"},
 	}
 	var deauthed []string
 	s.reconcile(clients, now, func(mac string) error {
@@ -30,6 +30,24 @@ func TestReconcileDropsOrphanAndChargesSession(t *testing.T) {
 	c, _ := s.store.Card(codes[0])
 	if c.UsedBytes != 1024*1024 {
 		t.Fatalf("الاستهلاك مش محسوب: %d", c.UsedBytes)
+	}
+}
+
+// عميل "Preauthenticated" (واقف في صفحة الدخول، لسه ما سجّلش كارت) مش يتيم
+// ومفيش له جلسة أصلاً — متقطعوش ولا تحاول.
+func TestReconcileIgnoresPreauthClient(t *testing.T) {
+	s := testServer(t)
+	now := time.Now().Unix()
+	clients := map[string]ndsClient{
+		"AA:BB:CC:00:09:09": {MAC: "AA:BB:CC:00:09:09", State: "Preauthenticated", SessionSt: "0", Download: "0", Upload: "0"},
+	}
+	var deauthed []string
+	s.reconcile(clients, now, func(mac string) error {
+		deauthed = append(deauthed, mac)
+		return nil
+	})
+	if len(deauthed) != 0 {
+		t.Fatalf("مفروض ميتقطعش عميل Preauthenticated: %v", deauthed)
 	}
 }
 

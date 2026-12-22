@@ -32,7 +32,35 @@ type ndsList struct {
 	Clients map[string]ndsClient `json:"clients"`
 }
 
+// ndsctl بيخدم طلب واحد في نفس اللحظة: لو حد تاني (عيّنة السرعة كل ثانية،
+// الـpoll، سكربت limits) بيكلمه في نفس اللحظة بيرجع exit 4 و«ndsctl thread is
+// busy». الرد ده مش فشل حقيقي — بنعيد بعد لحظة بدل ما نسيب قطع/تأكيد عميل
+// يضيع (قطع الجهاز اللي خرج في -reconnect كان بيفشل بالسبب ده على راوتر حقيقي).
+var (
+	ndsBusyTries = 8
+	ndsBusyWait  = 250 * time.Millisecond
+)
+
+func ndsBusy(out string) bool {
+	return strings.Contains(strings.ToLower(out), "busy")
+}
+
 func (n *NDS) run(args ...string) (string, error) {
+	var (
+		out string
+		err error
+	)
+	for i := 0; i < ndsBusyTries; i++ {
+		out, err = n.runOnce(args...)
+		if err == nil || !ndsBusy(out) {
+			return out, err
+		}
+		time.Sleep(ndsBusyWait * time.Duration(i+1))
+	}
+	return out, err
+}
+
+func (n *NDS) runOnce(args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, n.Path, args...)

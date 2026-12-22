@@ -111,15 +111,22 @@ jobs:
       - name: pub get
         working-directory: app
         run: flutter pub get
+      # APK لكل معمارية على حدة: النسخة الشاملة بتبقى ~58 ميجا وبتترفض على
+      # موبايلات كتير. arm64 لوحده بيبقى نص الحجم تقريبًا.
       - name: build apk
         working-directory: app
-        run: flutter build apk --release
+        run: flutter build apk --release --split-per-abi
       - name: rename
-        run: cp app/build/app/outputs/flutter-apk/app-release.apk HotspotManager-android.apk
+        run: |
+          cp app/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk HotspotManager-android-arm64.apk
+          cp app/build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk HotspotManager-android-armv7.apk
+          ls -l HotspotManager-android-*.apk
       - uses: actions/upload-artifact@v4
         with:
           name: HotspotManager-android
-          path: HotspotManager-android.apk
+          path: |
+            HotspotManager-android-arm64.apk
+            HotspotManager-android-armv7.apk
           if-no-files-found: error
 
   release:
@@ -148,7 +155,8 @@ jobs:
             ## نظام كروت الواي فاي
 
             - `HotspotManager-windows.zip` — تطبيق ويندوز (فك الضغط وشغّل `hotspot_manager.exe`)
-            - `HotspotManager-android.apk` — نفس البرنامج على الأندرويد (نزّله على الموبايل وافتحه)
+            - `HotspotManager-android-arm64.apk` — نفس البرنامج على الأندرويد، لأي موبايل حديث (نزّله على الموبايل وافتحه)
+            - `HotspotManager-android-armv7.apk` — نفس البرنامج للموبايلات القديمة (32 بت) لو الأول رفض يتسطّب
             - `hotspotd-linux-*` — برنامج الكروت للراوتر (بينزّل لوحده من `install.sh`)
 
             طريقة التسطيب: `sh install.sh` على الراوتر وأنت root.

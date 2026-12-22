@@ -70,6 +70,10 @@ type Session struct {
 	QuotaDnKB int64  `json:"quota_dn_kb"`
 	Active    bool   `json:"active"`
 	Ended     int64  `json:"ended"`
+	// ReconnectAt: إحنا اللي قطعناه من openNDS عشان يرجع يمر على صفحة المتبقي
+	// (ميزة -reconnect). الجلسة بتفضل مفتوحة والكارت مش بيضيع، ولو رجع بيدخل
+	// على صفحة المتبقي بدل فورم الدخول.
+	ReconnectAt int64 `json:"reconnect_at,omitempty"`
 }
 
 type DB struct {
@@ -699,6 +703,7 @@ func (s *Store) MarkSeen(sessionID string) {
 	if ss, ok := s.db.Sessions[sessionID]; ok {
 		ss.Seen = true
 		ss.MissCount = 0
+		ss.ReconnectAt = 0
 	}
 }
 
@@ -729,6 +734,39 @@ func (s *Store) ActiveSessionByMAC(mac string) (*Session, bool) {
 		}
 	}
 	return nil, false
+}
+
+// SetReconnect: بنعلّم إن الجهاز خرج وإحنا اللي قفلناه في openNDS عشان يرجع
+// على صفحة المتبقي. الـ reconcile بيسيب الجلسة مفتوحة بعد العلامة دي.
+func (s *Store) SetReconnect(sessionID string, now int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if ss, ok := s.db.Sessions[sessionID]; ok {
+		ss.ReconnectAt = now
+		s.dirty = true
+	}
+}
+
+// LastSessionByMAC: آخر جلسة للجهاز حتى لو اتقفلت. بنستخدمها عشان الكارت اللي
+// خلص (أو الجلسة اللي اتقفلت) تظهر لصاحبها صفحة المتبقي بصفر وزر كارت جديد،
+// مش فورم فاضي ولا صفحة بيضا.
+func (s *Store) LastSessionByMAC(mac string) (*Session, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var best *Session
+	for _, ss := range s.db.Sessions {
+		if !strings.EqualFold(ss.MAC, mac) {
+			continue
+		}
+		if best == nil || ss.Start > best.Start {
+			cp := *ss
+			best = &cp
+		}
+	}
+	if best == nil {
+		return nil, false
+	}
+	return best, true
 }
 
 // LoginCard validates a card for a client and opens a session record.

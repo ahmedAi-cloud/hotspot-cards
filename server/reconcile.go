@@ -2,6 +2,10 @@ package main
 
 import "log"
 
+// reconnectKeepSec: قد إيه بنسيب جلسة جهاز خرج (عشان يرجع على صفحة المتبقي)
+// مفتوحة قبل ما نعتبرها انتهت. أطول من أي WiFi toggle بكتير.
+const reconnectKeepSec = 1800
+
 // reconcile: دورة واحدة من المطابقة بين اللي openNDS شايفه واللي إحنا عارفينه.
 // deauth بتتبعت كدالة عشان الاختبار يقدر يشوف القطع من غير راوتر.
 func (s *Server) reconcile(clients map[string]ndsClient, now int64, deauth func(string) error) {
@@ -47,6 +51,13 @@ func (s *Server) reconcile(clients map[string]ndsClient, now int64, deauth func(
 	}
 	for _, sess := range s.store.ActiveSessions() {
 		if present[upperMAC(sess.MAC)] {
+			continue
+		}
+		// إحنا اللي قفلناه في openNDS عشان يرجع يمر على صفحة المتبقي (ميزة
+		// -reconnect): بنسيب جلسة الكارت مفتوحة بالرصيد اللي فاضل، عشان لما
+		// يرجع يشوف المتبقي بدل ما يكتب الكود تاني. لو مارجعش خلال النص
+		// ساعة، بيرجع للحكم العادي (الجلسة بتتقفل).
+		if sess.ReconnectAt > 0 && now-sess.ReconnectAt < reconnectKeepSec {
 			continue
 		}
 		if s.store.MarkMissing(sess.ID, 3) {

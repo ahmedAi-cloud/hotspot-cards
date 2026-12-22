@@ -21,6 +21,9 @@ func (s *Server) pollLoop(every time.Duration) {
 		s.setNdsErr("")
 		now := time.Now().Unix()
 		s.reconcile(clients, now, s.nds.Deauth)
+		if s.reconnect {
+			s.reauthPending(now, clients)
+		}
 		s.reapDisabled(now)
 		if time.Since(lastSave) > 30*time.Second {
 			if err := s.store.Save(); err != nil {

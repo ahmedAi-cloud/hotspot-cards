@@ -247,6 +247,10 @@ func usageHTML(c *Card, p *Profile, sess *Session, now int64) string {
 		if timeLeft < 0 {
 			timeLeft = 0
 		}
+	} else if sess == nil {
+		// مفيش جلسة شغالة (كارت خلص أو جلسة اتقفلت): بنحسب من الكارت نفسه
+		// عشان الصفحة تفضل تقول المتبقي الحقيقي مش «بدون حد».
+		timeLeft = remainSec(c, *p)
 	}
 	pct := 0.0
 	if hasData && dataLimit > 0 {
@@ -404,7 +408,14 @@ func loginTemplateOK(tpl string) bool {
 
 // ---------- صفحة الحالة ----------
 
-func (s *Server) portalStatus(st Settings, info fasInfo, sess *Session, c *Card, p *Profile, msg, extra string) string {
+// ألوان صندوق الرسالة فوق صفحة الحالة
+const (
+	toneOK   = "ok"   // تمام (متصل / اتصلت)
+	toneBad  = "err"  // مشكلة (الكارت خلص، متوقف)
+	toneNote = "note" // معلومة عادية
+)
+
+func (s *Server) portalStatus(st Settings, info fasInfo, sess *Session, c *Card, p *Profile, msg, tone, extra string) string {
 	now := time.Now().Unix()
 	usage := usageHTML(c, p, sess, now)
 	vars := map[string]string{
@@ -419,7 +430,11 @@ func (s *Server) portalStatus(st Settings, info fasInfo, sess *Session, c *Card,
 		"extra":   extra,
 	}
 	if msg != "" {
-		vars["msg"] = `<div class="ok">` + html.EscapeString(msg) + `</div>`
+		cls := tone
+		if cls == "" {
+			cls = toneNote
+		}
+		vars["msg"] = `<div class="` + cls + `">` + html.EscapeString(msg) + `</div>`
 	}
 	if tpl := strings.TrimSpace(st.PortalStatus); tpl != "" {
 		return fillTemplate(tpl, vars)
@@ -429,7 +444,7 @@ func (s *Server) portalStatus(st Settings, info fasInfo, sess *Session, c *Card,
 	b.WriteString(portalTop(st.NetName, "حالة الاشتراك"))
 	b.WriteString(`<div class="panel">`)
 	b.WriteString(vars["msg"])
-	if msg != "" {
+	if msg != "" && tone == toneOK {
 		b.WriteString(`<h2>تم الاتصال</h2>`)
 	}
 	fmt.Fprintf(&b, `<h2>كارت %s</h2><label>%s · %s تحميل / %s رفع</label>`,
@@ -443,7 +458,11 @@ func (s *Server) portalStatus(st Settings, info fasInfo, sess *Session, c *Card,
 	}
 	b.WriteString(`<button class="back" type="button" onclick="location.reload()">تحديث</button>`)
 	b.WriteString(`<button class="back" type="button" onclick="location.href='/prices'">الأسعار</button>`)
-	b.WriteString(`<button class="back" type="button" onclick="location.href='/fas?login=1'">دخول بكارت تاني</button>`)
+	// زرار الدخول تحت: بنسيبه لما الصفحة أصلاً فيها زرار «إدخال كارت جديد»
+	// (صفحة الكارت اللي خلص) عشان مايبقاش فيه زرارين بنفس الاسم.
+	if !strings.Contains(extra, "/fas?login=1") {
+		b.WriteString(`<button class="back" type="button" onclick="location.href='/fas?login=1'">دخول بكارت تاني</button>`)
+	}
 	if st.Phone != "" {
 		fmt.Fprintf(&b, `<div class="note">للاشتراك أو الاستفسار: %s</div>`, vars["phone"])
 	}
@@ -534,7 +553,7 @@ func pricesStarterTemplate() string {
 }
 
 // statusPage: صفحة الحالة لأي جهاز. لو الكارت مش موجود بنرجع لصفحة الدخول.
-func (s *Server) statusPage(w http.ResponseWriter, st Settings, info fasInfo, sess *Session, code, msg, extra string) {
+func (s *Server) statusPage(w http.ResponseWriter, st Settings, info fasInfo, sess *Session, code, msg, tone, extra string) {
 	c, ok := s.store.Card(code)
 	if !ok {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -543,7 +562,7 @@ func (s *Server) statusPage(w http.ResponseWriter, st Settings, info fasInfo, se
 	}
 	p, _ := s.store.Profile(c.ProfileID)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_, _ = w.Write([]byte(s.portalStatus(st, info, sess, c, &p, msg, extra)))
+	_, _ = w.Write([]byte(s.portalStatus(st, info, sess, c, &p, msg, tone, extra)))
 }
 
 // handleFASStatus: /status — استهلاك الجهاز نفسه بس.
@@ -571,10 +590,30 @@ func (s *Server) handleFASStatus(w http.ResponseWriter, r *http.Request) {
 			s.renderBlocked(w, st)
 			return
 		}
+		goURL := safeGoParam(r.URL.Query().Get("go"))
 		if sess, ok := s.store.ActiveSessionByMAC(info.ClientMAC); ok {
-			s.statusPage(w, st, info, sess, sess.Code, "", "")
+			s.statusPage(w, st, info, sess, sess.Code, "انت متصل ✓", toneOK, s.continueBtn(goURL))
 			return
 		}
+		// الكارت خلص أو الجلسة اتقفلت: صفحة المتبقي (صفر) وزر إدخال كارت —
+		// مش فورم فاضي. نفس المعاملة في /fas.
+		if last, ok := s.store.LastSessionByMAC(info.ClientMAC); ok && last.Ended > 0 &&
+			time.Now().Unix()-last.Ended < lastCardWindowSec {
+			s.lastCardPage(w, st, info, last)
+			return
+		}
+	}
+	// وصل هنا بعد توثيق openNDS بس لسه مش لاقي الجهاز في جدول الجيران
+	// (بيحصل لحظة الاتصال): مانوقفوش على فورم دخول بعد ما نجح. بنحدّث
+	// الصفحة مرة واحدة، ولو لسه مفيش، بنوريه فورم الدخول.
+	if r.URL.Query().Get("ok") != "" && r.URL.Query().Get("r") == "" {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(fasPage(st.NetName,
+			`<meta http-equiv="refresh" content="2;url=/status?ok=1&r=1">`+
+				`<h1>{{net}}</h1><div class="ok">انت متصل ✓</div>`+
+				`<p class="sub">بنجيب استهلاكك…</p>`+
+				`<button type="button" onclick="location.href='/status'">شوف استهلاكي</button>`)))
+		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_, _ = w.Write([]byte(s.portalLogin(st, info, s.issueTicket(info), "")))

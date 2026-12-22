@@ -472,6 +472,11 @@ POLL_SECS="20"
 FASKEY="$FASKEY"
 EOF
 [ -n "$_ADM" ] && printf 'ADMIN_MAC="%s"\n' "$_ADM" >> "$CONF"
+# RECONNECT: صفحة المتبقي في كل reconnect (on/off). بنحافظ على القيمة اللي
+# المستخدم حطها لو أعاد التسطيب، والافتراضي off.
+_RECONN="$(sed -n 's/^RECONNECT="\([^"]*\)"$/\1/p' "$HCONF" 2>/dev/null | head -1)"
+[ -n "$_RECONN" ] || _RECONN="off"
+printf 'RECONNECT="%s"\n' "$_RECONN" >> "$CONF"
 chmod 600 "$CONF"
 printf '%s' "$TOKEN" > "$DIR/token"
 chmod 600 "$DIR/token"
@@ -496,7 +501,7 @@ start_service() {
 	procd_set_param command "$PROG" -api "${API_ADDR:-:8080}" -fas "${FAS_ADDR:-:2080}" \
 		-db "${DB_PATH:-/etc/hotspotd/cards.db.json}" -ndsctl "${NDSCTL:-/usr/sbin/ndsctl}" \
 		-poll "${POLL_SECS:-20}" -token-file "${TOKEN_FILE:-/etc/hotspotd/token}" \
-		-admin-mac "${ADMIN_MAC:-}"
+		-admin-mac "${ADMIN_MAC:-}" -reconnect "${RECONNECT:-off}"
 	procd_set_param respawn 3600 5 0
 	procd_set_param stdout 1
 	procd_set_param stderr 1

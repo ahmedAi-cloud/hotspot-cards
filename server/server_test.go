@@ -97,8 +97,14 @@ func TestFASTicketHappyPath(t *testing.T) {
 	req2.RemoteAddr = "10.0.0.11:5555"
 	rec2 := httptest.NewRecorder()
 	s.handleFASLogin(rec2, req2)
-	if rec2.Code != 200 || !strings.Contains(rec2.Body.String(), "تم الاتصال") {
+	// بعد الدخول مابنعرضش صفحة نجاح ثابتة: بنحوّل على openNDS وهو بيرجّع
+	// العميل على صفحة المتبقي (/status?ok=1).
+	if rec2.Code != 200 {
 		t.Fatalf("الدخول فشل: %d", rec2.Code)
+	}
+	page := rec2.Body.String()
+	if !strings.Contains(page, `http-equiv="refresh"`) || !strings.Contains(page, "status%3Fok%3D1") {
+		t.Fatalf("صفحة الدخول مش بتحوّل على صفحة المتبقي:\n%s", page[:min(len(page), 700)])
 	}
 }
 

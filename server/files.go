@@ -387,7 +387,7 @@ func (s *Server) handlePortalGet(w http.ResponseWriter, r *http.Request) {
 		"ok": true, "login": st.PortalLogin, "status": st.PortalStatus, "prices": st.PortalPrices,
 		"defaults": map[string]string{
 			"login":  s.portalLogin(blank, info, "tid-sample", ""),
-			"status": s.portalStatus(blank, info, sess, card, &prof, "الكارت شغال", ""),
+			"status": s.portalStatus(blank, info, sess, card, &prof, "الكارت شغال", toneOK, ""),
 			"prices": pricesStarterTemplate(),
 		},
 		"vars":    portalVars,

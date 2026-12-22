@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"strconv"
 	"strings"
@@ -52,6 +53,8 @@ func main() {
 		neighMode = flag.String("neigh", "on", "التحقق من جدول الجيران: on/off")
 		adminMAC  = flag.String("admin-mac", "", "لو متحدد: اللوحة بتقبل الجهاز ده بس (127.0.0.1 دايمًا مسموح)")
 		liveSecs  = flag.Int("live", 1, "كل كام ثانية ناخد عيّنة سرعة لكل متصل (0 = مقفول)")
+		reconnOn  = flag.String("reconnect", "off", "صفحة المتبقي في كل reconnect: on/off")
+		fdbCmd    = flag.String("fdb-cmd", "bridge monitor fdb", "أمر مراقبة خروج الأجهزة من الشبكة")
 	)
 	flag.Parse()
 
@@ -144,6 +147,17 @@ func main() {
 			log.Fatalf("صفحة الدخول وقفت: %v", err)
 		}
 	}()
+
+	if strings.EqualFold(strings.TrimSpace(*reconnOn), "on") {
+		if _, lerr := exec.LookPath("bridge"); lerr != nil {
+			log.Printf("تحذير: أمر bridge مش موجود — صفحة المتبقي مش هتظهر في كل reconnect. الحل: opkg install bridge")
+		} else {
+			srv.reconnect = true
+			srv.present = macOnBridge
+			go srv.reconnectLoop(*fdbCmd)
+			log.Printf("صفحة المتبقي في كل reconnect: شغالة")
+		}
+	}
 
 	go srv.pollLoop(time.Duration(*pollSecs) * time.Second)
 	// عيّنة سرعة كل متصل: قراءة بس من ndsctl، مفيش أي تغيير على أي عميل

@@ -36,6 +36,12 @@ type Server struct {
 	orphanMu  sync.Mutex
 	orphanLog map[string]int64
 
+	// صفحة المتبقي في كل reconnect (-reconnect on)
+	reconnect bool
+	present   func(string) (bool, error)
+	pendingMu sync.Mutex
+	pending   map[string]int64 // MAC -> وقت ما قفلناه عشان يرجع على البوابة
+
 	ticketsMu sync.Mutex
 	tickets   map[string]*fasTicket
 	faskey    string

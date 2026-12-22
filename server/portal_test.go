@@ -52,7 +52,7 @@ func TestPortalPages(t *testing.T) {
 	}
 
 	sess := &Session{Code: code, LimitSec: 0, LastSec: 0, LastBytes: c.UsedBytes}
-	status := srv.portalStatus(st, info, sess, c, p, "الكارت شغال", "")
+	status := srv.portalStatus(st, info, sess, c, p, "الكارت شغال", toneOK, "")
 	for _, want := range []string{"المتبقي من الباقة", "المستهلك", "الأيام المتبقية", "25 يوم", "7.00 جيجا", `class="bar"`} {
 		if !strings.Contains(status, want) {
 			t.Fatalf("صفحة الحالة ناقصة %q", want)

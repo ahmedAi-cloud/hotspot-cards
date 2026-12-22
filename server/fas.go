@@ -358,11 +358,33 @@ func (s *Server) handleFASGet(w http.ResponseWriter, r *http.Request) {
 		if info.Raw == "" {
 			// زيارة يدوية للعنوان (العميل كتبه بنفسه): نوريه استهلاكه
 			// بدل ما نطلّعله فورم دخول وهو أصلاً متصل.
-			s.statusPage(w, st, info, sess, sess.Code, "", "")
+			s.statusPage(w, st, info, sess, sess.Code, "انت متصل ✓", toneOK, s.continueBtn(continueURL(info)))
 			return
 		}
-		s.renderDone(w, st, info, sess.Code, "انت متصل بالفعل بالكارت "+sess.Code, "", "")
+		// تحويل حقيقي من openNDS والجهاز لسه له جلسة عندنا: بنأكد الجلسة تاني
+		// بالباقي من الكارت (مش بالرصيد الأصلي) وبنهبّط على صفحة المتبقي.
+		// كده أي reconnect بيمر على صفحة الحالة: المتبقي الأول، وبعدها «متصل».
+		if lim, live := s.reauthLimits(sess, sess.Code); live {
+			if landing := statusLandingURL(info, continueURL(info)); landing != "" {
+				if authURL := ndsAuthURL(info, s.rhid(info.HID), landing, lim.custom); authURL != "" {
+					log.Printf("إعادة تأكيد %s (كارت %s) — راجع لصفحة المتبقي", info.ClientMAC, sess.Code)
+					s.renderConnecting(w, st, info, authURL)
+					return
+				}
+			}
+		}
+		// مفيش رصيد باقي: صفحة المتبقي بصفر وزر كارت جديد
+		s.lastCardPage(w, st, info, sess)
 		return
+	}
+	// مفيش جلسة شغالة: لو الجهاز كان على كارت لسه قريب، بنوريه المتبقي
+	// (صفر لو الكارت خلص) وزر إدخال كارت — مش فورم فاضي.
+	if !forceForm {
+		if last, ok := s.store.LastSessionByMAC(info.ClientMAC); ok && last.Ended > 0 &&
+			time.Now().Unix()-last.Ended < lastCardWindowSec {
+			s.lastCardPage(w, st, info, last)
+			return
+		}
 	}
 	tid := s.issueTicket(info)
 	s.renderForm(w, st, info, tid, "")
@@ -460,26 +482,165 @@ func ndsAuthURL(info fasInfo, rhid, redir, custom string) string {
 		"&redir=" + url.QueryEscape(redir) + "&custom=" + url.QueryEscape(encodeCustom(custom))
 }
 
-func (s *Server) renderDone(w http.ResponseWriter, st Settings, info fasInfo, code, msg, rhid, custom string) {
-	redir := safeRedir(info.OriginURL)
-	// لو الدخول جاي من QR الكارت، الرابط الأصلي هو /c/CODE — مش هنرجّع العميل له
-	// بعد ما يتصل (هيلاقي 404 من صفحة الراوتر). بنوديه لصفحة الفحص العادية.
-	if qrCodeFromURL(info.OriginURL) != "" {
-		redir = safeRedir("")
+// statusLandingURL: الصفحة اللي openNDS بيرجّع العميل عليها بعد ما يأكد
+// الجلسة. قبل كده كان بيرجّعه على الصفحة اللي كان بيحاول يفتحها، فصفحة المتبقي
+// كانت بتلمع ثانية وتختفي. دلوقتي أي توثيق بيوصل لصفحة الحالة: المتبقي
+// (جيجا/أيام/وقت) + «انت متصل» + زر «كمّل التصفح» للصفحة الأصلية.
+func statusLandingURL(info fasInfo, goURL string) string {
+	host := strings.TrimSpace(info.PortalHost)
+	if host == "" {
+		return ""
 	}
-	var extra strings.Builder
-	if authURL := ndsAuthURL(info, rhid, redir, custom); authURL != "" {
-		// openNDS هو اللي بيوثّق الجلسة بعد ما نرجّعله الـ rhid
-		fmt.Fprintf(&extra, `<meta http-equiv="refresh" content="1;url=%s">
-<div class="note">بنكمّل الاتصال…</div>
-<button type="button" onclick="location.href='%s'">كمّل التصفح</button>`,
-			html.EscapeString(authURL), html.EscapeString(authURL))
-	} else {
-		fmt.Fprintf(&extra, `<div class="note">لو الإنترنت لسه مش شغال، اقفل الصفحة وافتحها تاني.</div>
-<button type="button" onclick="location.href='%s'">كمّل التصفح</button>`, html.EscapeString(redir))
+	u := "http://" + host + "/status?ok=1"
+	if goURL != "" {
+		u += "&go=" + url.QueryEscape(goURL)
 	}
-	sess, _ := s.store.ActiveSessionByMAC(info.ClientMAC)
-	s.statusPage(w, st, info, sess, code, msg, extra.String())
+	return u
+}
+
+// probeMarks: عناوين فحص الاتصال اللي التليفون بيطلبها لوحده. مالهاش لازمة
+// كـ«كمّل التصفح» — بتفتح صفحة فاضية.
+var probeMarks = []string{
+	"connectivitycheck", "generate_204", "captive.apple.com",
+	"msftconnecttest", "msftncsi", "detectportal", "captiveportal",
+}
+
+// continueURL: الصفحة اللي العميل كان بيحاول يفتحها (لو ليها لازمة).
+func continueURL(info fasInfo) string {
+	raw := strings.TrimSpace(info.OriginURL)
+	if raw == "" || qrCodeFromURL(raw) != "" {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return ""
+	}
+	low := strings.ToLower(raw)
+	for _, m := range probeMarks {
+		if strings.Contains(low, m) {
+			return ""
+		}
+	}
+	return raw
+}
+
+// safeGoParam: نفس الحماية لكن لبارامتر جاي في الرابط (مش blob موثوق).
+func safeGoParam(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return ""
+	}
+	return raw
+}
+
+// continueBtn: زر «كمّل التصفح» لصفحة الحالة. مفيش زر لو مفيش صفحة أصلية.
+func (s *Server) continueBtn(goURL string) string {
+	if goURL == "" {
+		return ""
+	}
+	return `<button type="button" class="btn" onclick="location.href='` +
+		html.EscapeString(goURL) + `'">كمّل التصفح</button>`
+}
+
+// reauth: حدود إعادة تأكيد جلسة قديمة (reconnect)
+type reauth struct {
+	custom string
+	secs   int64
+	upKB   int64
+	dnKB   int64
+}
+
+func (r reauth) sessionMin() int {
+	if r.secs <= 0 {
+		return 0
+	}
+	m := int(r.secs / 60)
+	if r.secs%60 != 0 {
+		m++
+	}
+	return m
+}
+
+// reauthLimits: حدود إعادة التأكيد بالباقي من الكارت، مش بالرصيد الأصلي —
+// عشان reconnect مايفتحش للعميل داتا زيادة. live=false معناها الرصيد خلص:
+// مفيش إعادة تأكيد، واللي بيظهر صفحة الصفر وزر كارت جديد.
+func (s *Server) reauthLimits(sess *Session, code string) (reauth, bool) {
+	c, ok := s.store.Card(code)
+	if !ok {
+		return reauth{}, false
+	}
+	p, ok := s.store.Profile(c.ProfileID)
+	if !ok {
+		return reauth{}, false
+	}
+	leftB := remainBytes(c, p) // -1 = بدون حد
+	leftS := remainSec(c, p)   // -1 = بدون حد
+	if leftB == 0 || leftS == 0 {
+		return reauth{}, false
+	}
+	dnKB := int64(0)
+	if leftB > 0 {
+		dnKB = leftB / 1024
+	}
+	secs := int64(0)
+	if leftS > 0 {
+		secs = leftS
+	}
+	upKB := sess.QuotaUpKB
+	if upKB < 0 {
+		upKB = 0
+	}
+	return reauth{
+		custom: fmt.Sprintf("hc1|%s|%d|%d|%d|%d|%d", code, sess.RateUp, sess.RateDown, upKB, dnKB, secs),
+		secs:   secs,
+		upKB:   upKB,
+		dnKB:   dnKB,
+	}, true
+}
+
+// renderConnecting: صفحة التحويل القصيرة بين الدخول و openNDS. مفيش أرقام هنا
+// — الصفحة اللي بعدها (/status) هي اللي بتعرض المتبقي.
+func (s *Server) renderConnecting(w http.ResponseWriter, st Settings, info fasInfo, authURL string) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	esc := html.EscapeString(authURL)
+	_, _ = w.Write([]byte(fasPage(st.NetName,
+		`<meta http-equiv="refresh" content="1;url=`+esc+`">`+
+			`<h1>{{net}}</h1><p class="sub">بنكمّل الاتصال…</p>`+
+			`<button type="button" onclick="location.href='`+esc+`'">كمّل التصفح</button>`)))
+}
+
+// lastCardWindowSec: قد إيه بعد ما تقفل الجلسة نفضل نوري صاحبها المتبقي بدل
+// فورم الدخول. الكارت اللي خلص بيتعرض بصفر وزر «إدخال كارت جديد».
+const lastCardWindowSec = 12 * 3600
+
+// lastCardPage: صفحة المتبقي لجهاز مش متصل دلوقتي (كارت خلص / جلسة اتقفلت).
+func (s *Server) lastCardPage(w http.ResponseWriter, st Settings, info fasInfo, sess *Session) {
+	c, ok := s.store.Card(sess.Code)
+	if !ok {
+		s.renderForm(w, st, info, s.issueTicket(info), "")
+		return
+	}
+	p, _ := s.store.Profile(c.ProfileID)
+	now := time.Now().Unix()
+	msg, tone := "الجلسة اتقفلت — تقدر تدخل تاني بنفس الكارت", toneNote
+	switch cardStatus(c, p, now) {
+	case "used":
+		msg, tone = "الكارت خلص — المتبقي صفر", toneBad
+	case "expired":
+		msg, tone = "مدة الكارت خلصت — المتبقي صفر", toneBad
+	case "disabled":
+		msg, tone = "الكارت متوقف — كلّم صاحب الشبكة", toneBad
+	}
+	label := "دخول بكارت"
+	if tone == toneBad {
+		label = "إدخال كارت جديد"
+	}
+	extra := `<button type="button" class="btn" onclick="location.href='/fas?login=1'">` + label + `</button>`
+	s.statusPage(w, st, info, nil, c.Code, msg, tone, extra)
 }
 
 // ---------- حد المحاولات: الغلط بس ----------
@@ -600,14 +761,19 @@ func (s *Server) handleFASLogin(w http.ResponseWriter, r *http.Request) {
 	// وفيه quota للرفع والتحميل ومش بنبعت صفر لكارت لسه فيه داتا.
 	custom := customField(sess, sess.Code)
 	rhid := s.rhid(info.HID)
-	redir := safeRedir(info.OriginURL)
+	// بعد ما openNDS يأكد الجلسة، العميل بيهبط على صفحة المتبقي مش على الصفحة
+	// اللي كان بيحاول يفتحها (كانت بتلمع ثانية وتختفي).
+	redir := statusLandingURL(info, continueURL(info))
+	if redir == "" {
+		redir = safeRedir(info.OriginURL)
+	}
 	// الطريقة الأساسية: نرجّع الـ rhid لـ openNDS وهو اللي يوثّق الجهاز بنفسه،
 	// والحدود بتروح له في custom و BinAuth بيطبّقها.
 	if authURL := ndsAuthURL(info, rhid, redir, custom); authURL != "" {
 		c, _ := s.store.Card(sess.Code)
 		p, _ := s.store.Profile(c.ProfileID)
 		log.Printf("اتصل %s بالكارت %s (باقة %s) عبر openNDS", info.ClientMAC, sess.Code, p.Name)
-		s.renderDone(w, st, info, sess.Code, "الكارت "+sess.Code+" شغال", rhid, custom)
+		s.renderConnecting(w, st, info, authURL)
 		return
 	}
 	// احتياطي: إصدارات openNDS اللي مش بتقبل الـ redirect
@@ -620,7 +786,7 @@ func (s *Server) handleFASLogin(w http.ResponseWriter, r *http.Request) {
 	c, _ := s.store.Card(sess.Code)
 	p, _ := s.store.Profile(c.ProfileID)
 	log.Printf("اتصل %s بالكارت %s (باقة %s) عبر ndsctl", info.ClientMAC, sess.Code, p.Name)
-	s.renderDone(w, st, info, sess.Code, "الكارت "+sess.Code+" شغال", "", custom)
+	s.statusPage(w, st, info, &sess, sess.Code, "انت متصل ✓ — الكارت "+sess.Code, toneOK, s.continueBtn(continueURL(info)))
 }
 
 func humanBytes(b int64) string {

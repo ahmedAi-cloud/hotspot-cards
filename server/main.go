@@ -51,6 +51,7 @@ func main() {
 		tokenFile = flag.String("token-file", "", "ملف فيه كلمة سر البرنامج (0600) — أفضل من -token")
 		neighMode = flag.String("neigh", "on", "التحقق من جدول الجيران: on/off")
 		adminMAC  = flag.String("admin-mac", "", "لو متحدد: اللوحة بتقبل الجهاز ده بس (127.0.0.1 دايمًا مسموح)")
+		liveSecs  = flag.Int("live", 1, "كل كام ثانية ناخد عيّنة سرعة لكل متصل (0 = مقفول)")
 	)
 	flag.Parse()
 
@@ -93,7 +94,7 @@ func main() {
 
 	nds := &NDS{Path: *ndsctl}
 
-	srv := &Server{store: store, nds: nds, token: *token, version: version}
+	srv := &Server{store: store, nds: nds, token: *token, version: version, live: newLiveMeter()}
 	if *neighMode != "off" {
 		srv.neigh = lookupNeighborMAC
 	}
@@ -145,6 +146,10 @@ func main() {
 	}()
 
 	go srv.pollLoop(time.Duration(*pollSecs) * time.Second)
+	// عيّنة سرعة كل متصل: قراءة بس من ndsctl، مفيش أي تغيير على أي عميل
+	if *liveSecs > 0 {
+		go srv.liveLoop(time.Duration(*liveSecs) * time.Second)
+	}
 
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)

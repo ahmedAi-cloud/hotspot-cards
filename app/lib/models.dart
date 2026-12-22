@@ -196,6 +196,9 @@ class ActiveItem {
   final int cardRemainBytes;
   final int cardRemainSec;
   final int cardExpiresAt;
+  // السرعة اللحظية (بايت/ثانية) — السيرفر بيحسبها من عدّادات openNDS كل ثانية
+  final int downBps;
+  final int upBps;
 
   ActiveItem({
     required this.id,
@@ -210,6 +213,8 @@ class ActiveItem {
     this.cardRemainBytes = -1,
     this.cardRemainSec = -1,
     this.cardExpiresAt = 0,
+    this.downBps = 0,
+    this.upBps = 0,
   });
 
   factory ActiveItem.fromJson(Map<String, dynamic> j) => ActiveItem(
@@ -225,6 +230,8 @@ class ActiveItem {
         cardRemainBytes: j['card_remain_bytes'] == null ? -1 : _i(j['card_remain_bytes']),
         cardRemainSec: j['card_remain_sec'] == null ? -1 : _i(j['card_remain_sec']),
         cardExpiresAt: _i(j['card_expires_at']),
+        downBps: _i(j['down_bps']),
+        upBps: _i(j['up_bps']),
       );
 
   /// المتبقي للعميل: الأيام لو الكارت ليه صلاحية، وإلا الجيجات أو الوقت.
@@ -347,6 +354,14 @@ String humanBytes(int bytes) {
   if (bytes >= 1024 * mb) return '${(bytes / (1024 * mb)).toStringAsFixed(2)} جيجا';
   if (bytes >= mb) return '${(bytes / mb).toStringAsFixed(0)} ميجا';
   return '${(bytes / 1024).toStringAsFixed(0)} كيلو';
+}
+
+/// سرعة لحظية: بايت/ثانية → «3.2 ميجا» أو «512 كيلو»
+String humanRate(int bytesPerSec) {
+  if (bytesPerSec <= 0) return '0';
+  final bits = bytesPerSec * 8;
+  if (bits >= 1000 * 1000) return '${(bits / (1000 * 1000)).toStringAsFixed(1)} ميجا';
+  return '${(bits / 1000).toStringAsFixed(0)} كيلو';
 }
 
 String humanDuration(int seconds) {

@@ -868,7 +868,8 @@ class _ActiveScreenState extends State<ActiveScreen> {
   void initState() {
     super.initState();
     _load();
-    _timer = Timer.periodic(const Duration(seconds: 10), (_) => _load(silent: true));
+    // كل ثانية: السيرفر بيقرأ السرعة من عدّاداته الجاهزة، فالطلب خفيف
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) => _load(silent: true));
   }
 
   @override
@@ -956,6 +957,22 @@ class _ActiveScreenState extends State<ActiveScreen> {
         const SizedBox(height: 3),
         Text('${humanDuration(elapsed)} · ${humanBytes(it.cardUsedBytes)} · ${it.remainLabel}',
             style: const TextStyle(fontSize: 12, color: Colors.black87)),
+        const SizedBox(height: 2),
+        Row(children: [
+          const Icon(Icons.download, size: 14, color: Color(0xFF177A45)),
+          const SizedBox(width: 3),
+          Text(humanRate(it.downBps),
+              style: const TextStyle(
+                  fontFamily: 'monospace', fontSize: 12.5, fontWeight: FontWeight.bold)),
+          const SizedBox(width: 12),
+          const Icon(Icons.upload, size: 14, color: Color(0xFF54697D)),
+          const SizedBox(width: 3),
+          Text(humanRate(it.upBps),
+              style: const TextStyle(
+                  fontFamily: 'monospace', fontSize: 12.5, fontWeight: FontWeight.bold)),
+          const SizedBox(width: 6),
+          const Text('دلوقتي', style: TextStyle(fontSize: 11, color: Colors.black45)),
+        ]),
       ],
     );
   }
@@ -978,7 +995,7 @@ class _ActiveScreenState extends State<ActiveScreen> {
                 style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: kDark)),
             const Spacer(),
             if (!isNarrow(context))
-              const Text('بيتحدث كل 10 ثواني', style: TextStyle(fontSize: 12, color: Colors.black45)),
+              const Text('السرعة بتتحدث كل ثانية', style: TextStyle(fontSize: 12, color: Colors.black45)),
           ]),
           const SizedBox(height: 10),
           if (_error != null)
@@ -1062,6 +1079,29 @@ class _ActiveScreenState extends State<ActiveScreen> {
                                           fontFamily: 'monospace',
                                           fontSize: 12.5,
                                           color: Color(0xFF177A45))),
+                                ),
+                                // السرعة اللحظية: نازل وطالع
+                                SizedBox(
+                                  width: 165,
+                                  child: Row(children: [
+                                    const Icon(Icons.download,
+                                        size: 14, color: Color(0xFF177A45)),
+                                    const SizedBox(width: 3),
+                                    Text(humanRate(it.downBps),
+                                        style: const TextStyle(
+                                            fontFamily: 'monospace',
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.bold)),
+                                    const SizedBox(width: 10),
+                                    const Icon(Icons.upload,
+                                        size: 14, color: Color(0xFF54697D)),
+                                    const SizedBox(width: 3),
+                                    Text(humanRate(it.upBps),
+                                        style: const TextStyle(
+                                            fontFamily: 'monospace',
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.bold)),
+                                  ]),
                                 ),
                                 const Spacer(),
                                 TextButton(

@@ -28,6 +28,7 @@ type Server struct {
 
 	// قفل اللوحة على جهاز واحد (اختياري، الافتراضي مقفول = مفيش قفل)
 	adminMAC   string
+	live       *liveMeter // سرعة كل متصل لحظيًا (من عدّادات openNDS)
 	adminNeigh func(string) (string, error)
 	adminMu    sync.Mutex
 	adminCache map[string]time.Time // وقت آخر رفض لكل IP — القبول مش بيتكاش
@@ -494,6 +495,9 @@ func (s *Server) handleActive(w http.ResponseWriter, r *http.Request) {
 		CardRemainBytes int64 `json:"card_remain_bytes"`
 		CardRemainSec   int64 `json:"card_remain_sec"`
 		CardExpiresAt   int64 `json:"card_expires_at"`
+		// السرعة اللحظية (بايت/ثانية) من عدّادات openNDS — بتتحدث كل ثانية
+		DownBps int64 `json:"down_bps"`
+		UpBps   int64 `json:"up_bps"`
 	}
 	out := make([]row, 0, 8)
 	for _, sess := range s.store.ActiveSessions() {
@@ -512,6 +516,7 @@ func (s *Server) handleActive(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		rw.ProfileName = name
+		rw.DownBps, rw.UpBps = s.liveSpeeds(sess.MAC)
 		out = append(out, rw)
 	}
 	writeJSON(w, 200, map[string]any{"ok": true, "active": out, "nds_error": s.getNdsErr()})

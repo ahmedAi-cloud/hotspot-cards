@@ -59,7 +59,7 @@ def api(path, method="GET", body=None, token=TOKEN):
     except urllib.error.HTTPError as e:
         return e.code, json.loads(e.read().decode())
 
-def fas_get(mac, ip="127.0.0.1", origin="http://example.com/", gw=True, authdir=False):
+def fas_get(mac, ip="127.0.0.1", origin="http://example.com/", gw=True, authdir=False, form=False):
     set_neigh(ip, mac)
     # openNDS 11 مع fas_secure_enabled=1 مش بيبعت authdir خالص
     gwp = ", gatewayaddress=192.168.1.1:2050" if gw else ""
@@ -67,7 +67,10 @@ def fas_get(mac, ip="127.0.0.1", origin="http://example.com/", gw=True, authdir=
         gwp += ", authdir=/opennds_auth/"
     raw = "clientip=%s, clientmac=%s, gatewayname=test, hid=abc123%s, originurl=%s, clientif=br-lan" % (ip, mac, gwp, origin)
     b = base64.b64encode(raw.encode()).decode()
-    with urllib.request.urlopen(FAS + "/fas?fas=" + urllib.parse.quote(b), timeout=10) as r:
+    # form=True: زي ما العميل بيدوس «دخول بكارت» (الجهاز اللي عنده جلسة شغالة
+    # بياخد صفحة المتبقي، والفورم بيطلع بـ?login=1).
+    url = FAS + "/fas?fas=" + urllib.parse.quote(b) + ("&login=1" if form else "")
+    with urllib.request.urlopen(url, timeout=10) as r:
         page = r.read().decode()
     m = re.search(r'name="t" value="([^"]+)"', page)
     return b, page, (m.group(1) if m else "")
@@ -87,9 +90,14 @@ def fas_post(b, code, ticket="", ip="127.0.0.1"):
 def fas_login(b, code, ticket=""):
     return fas_post(b, code, ticket)[1]
 
-def login(mac, code, ip="127.0.0.1", origin="http://example.com/", gw=True):
-    """GET التذكرة ثم POST بالكود — زي المتصفح بالظبط."""
-    b, _page, t = fas_get(mac, ip, origin, gw)
+def login(mac, code, ip="127.0.0.1", origin="http://example.com/", gw=True, form=True):
+    """GET التذكرة ثم POST بالكود — زي المتصفح بالظبط.
+
+    form=True افتراضيًا: الفلو ده بيسجّل كروت على أجهزة، وبعضها ليه جلسة شغالة
+    من خطوة قبلها، والجهاز اللي عنده جلسة بياخد صفحة المتبقي مش الفورم. سلوك
+    صفحة المتبقي في reconnect ليه اختبار مخصوص تحت.
+    """
+    b, _page, t = fas_get(mac, ip, origin, gw, form=form)
     return fas_post(b, code, t, ip)[1]
 
 def stub(*args):
@@ -211,7 +219,13 @@ def main():
         check("javascript: origin not used in href", "javascript:" not in page3, page3[:120])
         # 8 correct code
         page = login("A4:2B:8C:11:03:9F", code)
-        check("login success page", "تم الاتصال" in page, page[:200])
+        # بعد الدخول مفيش صفحة نجاح ثابتة: بنحوّل على openNDS وهو بيرجّع
+        # العميل على صفحة المتبقي (/status?ok=1)
+        check("login redirects to status page", "status%3Fok%3D1" in page, page[:200])
+        # reconnect: نفس الجهاز يرجع صفحة الدخول وعنده جلسة شغالة -> تأكيد
+        # تلقائي وهبوط على صفحة المتبقي (مش رسالة «متصل بالفعل»)
+        _rb, page_re, _rt = fas_get("A4:2B:8C:11:03:9F")
+        check("reconnect lands on status page", "status%3Fok%3D1" in page_re, page_re[:200])
         # المسار الأساسي: redirect لـ openNDS بالـ rhid والحدود في custom
         check("redirect to openNDS authdir", "http://192.168.1.1:2050/opennds_auth/?tok=" in page, page[:300])
         check("redirect carries rhid tok", "tok=" in page and len(page) > 0)
@@ -249,7 +263,7 @@ def main():
         # 13 kick by api
         code2 = codes[1]
         page = login("AA:BB:CC:DD:EE:01", code2)
-        check("second card login", "تم الاتصال" in page)
+        check("second card login", "status%3Fok%3D1" in page, page[:160])
         stub("addclient", "AA:BB:CC:DD:EE:01")
         st, r = api("/api/active")
         macs = [a["mac"] for a in r["active"]]
@@ -261,7 +275,7 @@ def main():
         # 14 shared users = 1 (fresh card, first device stays connected)
         code3 = codes[3]
         page = login("AA:BB:CC:DD:EE:06", code3)
-        check("shared-users: first device ok", "تم الاتصال" in page, page[:120])
+        check("shared-users: first device ok", "status%3Fok%3D1" in page, page[:120])
         stub("addclient", "AA:BB:CC:DD:EE:06")
         page = login("AA:BB:CC:DD:EE:07", code3)
         check("shared-users: second device blocked", "جهاز تاني" in page, page[:150])
@@ -298,7 +312,7 @@ def main():
         check("imported code found", r["total"] == 1, r)
         # 17 time-limited profile: session timeout = remaining uptime
         page = login("AA:BB:CC:DD:EE:04", "8YAN-PSY9")
-        check("imported card logs in", "تم الاتصال" in page)
+        check("imported card logs in", "status%3Fok%3D1" in page, page[:160])
         stub("addclient", "AA:BB:CC:DD:EE:04")
         # احتياطي: بلوب من غير gatewayaddress -> ndsctl auth
         code_fb = codes[5]

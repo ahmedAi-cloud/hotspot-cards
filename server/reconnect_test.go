@@ -88,3 +88,16 @@ func TestDepartedSkipsWhenBack(t *testing.T) {
 		t.Fatalf("قطع جهاز موجود: %q", calls)
 	}
 }
+
+// مقارنة قراءتين لجدول البريج: اللي خرج واللي رجع.
+func TestDiffFDB(t *testing.T) {
+	prev := map[string]bool{"AA:00:00:00:00:01": true, "AA:00:00:00:00:02": true}
+	cur := map[string]bool{"AA:00:00:00:00:02": true, "AA:00:00:00:00:03": true}
+	gone, back := diffFDB(prev, cur)
+	if len(gone) != 1 || gone[0] != "AA:00:00:00:00:01" {
+		t.Fatalf("الخارج غلط: %v", gone)
+	}
+	if len(back) != 1 || back[0] != "AA:00:00:00:00:03" {
+		t.Fatalf("الراجع غلط: %v", back)
+	}
+}

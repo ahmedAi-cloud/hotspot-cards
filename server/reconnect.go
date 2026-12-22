@@ -233,3 +233,62 @@ func macOnBridge(mac string) (bool, error) {
 	}
 	return strings.Contains(strings.ToUpper(string(out)), strings.ToUpper(mac)), nil
 }
+
+// fdbMACs: كل الـMACs الموجودة في جدول البريج دلوقتي (حروف كبيرة).
+func fdbMACs() (map[string]bool, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "bridge", "fdb", "show").CombinedOutput()
+	if err != nil {
+		return nil, err
+	}
+	set := map[string]bool{}
+	for _, line := range strings.Split(string(out), "\n") {
+		f := strings.Fields(line)
+		if len(f) < 2 || !strings.Contains(f[1], ":") {
+			continue
+		}
+		set[strings.ToUpper(f[0])] = true
+	}
+	return set, nil
+}
+
+// diffFDB: اللي خرج واللي رجع بين قراءتين.
+func diffFDB(prev, cur map[string]bool) (gone, back []string) {
+	for mac := range prev {
+		if !cur[mac] {
+			gone = append(gone, mac)
+		}
+	}
+	for mac := range cur {
+		if !prev[mac] {
+			back = append(back, mac)
+		}
+	}
+	return gone, back
+}
+
+// pollFDB: شبكة أمان لو `bridge monitor` مابعتش أحداث (نسخة bridge مختلفة أو
+// العملية وقفت). بيقرا الجدول كل pollFDBEvery ويولّد نفس أحداث خرج/رجع، ونفس
+// الحمايات بتمنع أي قطع مكرر.
+func (s *Server) pollFDB(every time.Duration) {
+	prev, err := fdbMACs()
+	if err != nil {
+		prev = map[string]bool{}
+	}
+	for {
+		time.Sleep(every)
+		cur, err := fdbMACs()
+		if err != nil {
+			continue
+		}
+		gone, back := diffFDB(prev, cur)
+		for _, mac := range gone {
+			go s.departed(mac)
+		}
+		for _, mac := range back {
+			go s.returned(mac)
+		}
+		prev = cur
+	}
+}

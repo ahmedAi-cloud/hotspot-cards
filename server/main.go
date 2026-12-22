@@ -155,6 +155,8 @@ func main() {
 			srv.reconnect = true
 			srv.present = macOnBridge
 			go srv.reconnectLoop(*fdbCmd)
+			// شبكة أمان: قراءة الجدول كل ٣ ثواني لو المراقبة مابعتتش أحداث
+			go srv.pollFDB(3 * time.Second)
 			log.Printf("صفحة المتبقي في كل reconnect: شغالة")
 		}
 	}

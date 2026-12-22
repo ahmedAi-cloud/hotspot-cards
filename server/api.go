@@ -41,6 +41,8 @@ type Server struct {
 	present   func(string) (bool, error)
 	pendingMu sync.Mutex
 	pending   map[string]int64 // MAC -> وقت ما قفلناه عشان يرجع على البوابة
+	absentMu  sync.Mutex
+	absent    map[string]int64 // MAC -> وقت ما طلع من جدول البريج (مللي ثانية)
 
 	ticketsMu sync.Mutex
 	tickets   map[string]*fasTicket

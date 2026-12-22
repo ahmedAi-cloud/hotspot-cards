@@ -393,13 +393,20 @@ class _ShellState extends State<Shell> {
     super.dispose();
   }
 
+  /// مؤشر «متصل/مش متصل»: آخر طلب للراوتر نجح ولا فشل. مش nds_ok — ده عن
+  /// قراءة ndsctl جوه الراوتر، وممكن يفشل لحظة والراوتر شغال تمام.
+  void _setOnline(bool v) {
+    if (!mounted || _online == v) return;
+    setState(() => _online = v);
+  }
+
   Future<void> _refreshStats() async {
     try {
       final p = await _api.ping();
       if (!mounted) return;
       setState(() {
         _stats = p.stats;
-        _online = p.ndsOk;
+        _online = true; // وصلنا رد من الراوتر = متصل
       });
     } catch (_) {
       if (!mounted) return;
@@ -515,7 +522,8 @@ class _ShellState extends State<Shell> {
     final stack = IndexedStack(
               index: _tab,
               children: [
-                ActiveScreen(api: _api, toast: _toast, onChanged: _refreshStats),
+                ActiveScreen(
+                    api: _api, toast: _toast, onChanged: _refreshStats, onNet: _setOnline),
                 CardsScreen(api: _api, toast: _toast, onChanged: _refreshStats),
                 ProfilesScreen(api: _api, toast: _toast, onChanged: _onProfilesChanged),
                 VouchersScreen(key: _vouchersKey, api: _api, toast: _toast, onChanged: _refreshStats),
@@ -853,7 +861,18 @@ class ActiveScreen extends StatefulWidget {
   final Api api;
   final void Function(String, {bool error}) toast;
   final VoidCallback onChanged;
-  const ActiveScreen({super.key, required this.api, required this.toast, required this.onChanged});
+
+  /// onNet: نتيجة آخر طلب فعلي للراوتر (نجح/فشل). ده مصدر مؤشر «متصل/مش متصل»
+  /// في الهيدر — قبل كده كان جاي من nds_ok بتاع /api/ping، فكان بيقول «مش
+  /// متصل» والتليفون شايف ٦ متصلين (ndsctl بيرد متأخر أو بيفشل لحظة، والطلب
+  /// اللي جاله بيانات ناجح). آخر طلب هو اللي يحكم.
+  final void Function(bool)? onNet;
+  const ActiveScreen(
+      {super.key,
+      required this.api,
+      required this.toast,
+      required this.onChanged,
+      this.onNet});
   @override
   State<ActiveScreen> createState() => _ActiveScreenState();
 }
@@ -882,6 +901,7 @@ class _ActiveScreenState extends State<ActiveScreen> {
     if (!silent) setState(() => _loading = true);
     try {
       final items = await widget.api.active();
+      widget.onNet?.call(true);
       if (!mounted) return;
       setState(() {
         _items = items;
@@ -889,6 +909,7 @@ class _ActiveScreenState extends State<ActiveScreen> {
         _loading = false;
       });
     } catch (e) {
+      widget.onNet?.call(false);
       if (!mounted) return;
       setState(() {
         _error = e.toString();

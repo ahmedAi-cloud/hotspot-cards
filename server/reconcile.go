@@ -25,7 +25,7 @@ func (s *Server) reconcile(clients map[string]ndsClient, now int64, deauth func(
 			}
 			continue
 		}
-		s.store.MarkSeen(sess.ID)
+		s.store.MarkSeen(sess.ID, ndsConnected(c))
 		secs := atoiSafe(c.SessionSt)
 		if secs > 0 {
 			secs = now - secs

@@ -626,11 +626,51 @@ func (s *Server) redirectToNDS(w http.ResponseWriter, authURL string) {
 // من الكارت (LoginCard بيحسب الحدود من remainSec/remainBytes)، وبنفس قواعد
 // الكارت (متوقف/خلص/جهاز تاني/عدد الأجهزة).
 func (s *Server) resumeCard(info fasInfo, last *Session) (*Session, error) {
+	s.closeRotatedMAC(last.Code, info)
 	sess, err := s.store.LoginCard(last.Code, info.ClientMAC, info.ClientIP, time.Now().Unix())
 	if err != nil {
 		return nil, err
 	}
 	return &sess, nil
+}
+
+// closeRotatedMAC: التليفون اللي غيّر الـMAC العشوائي بتاعه بيسيب وراه جلسة
+// مفتوحة على نفس الكارت ونفس الـIP بالـMAC القديم، فالكارت يبان مستخدم على جهاز
+// تاني. بنقفلها بس لو الـMAC القديم مش متصل في openNDS، ولو ماقدرناش نقرا
+// القايمة مابنقفلش حاجة. ده سجل عندنا بس: مابنقطعش أي جهاز.
+func (s *Server) closeRotatedMAC(code string, info fasInfo) {
+	if info.ClientIP == "" {
+		return
+	}
+	var stale []Session
+	for _, ss := range s.store.ActiveSessions() {
+		if normalizeCode(ss.Code) == normalizeCode(code) && ss.IP == info.ClientIP &&
+			!strings.EqualFold(ss.MAC, info.ClientMAC) {
+			stale = append(stale, ss)
+		}
+	}
+	if len(stale) == 0 {
+		return
+	}
+	clients, err := s.nds.Clients()
+	if err != nil {
+		log.Printf("كارت %s: مش قادر أقرا المتصلين، سايب جلسة الـMAC القديم: %v", code, err)
+		return
+	}
+	live := map[string]bool{}
+	for mac, c := range clients {
+		if ndsConnected(c) {
+			live[upperMAC(mac)] = true
+		}
+	}
+	for _, ss := range stale {
+		if live[upperMAC(ss.MAC)] {
+			continue
+		}
+		s.store.CloseSession(ss.ID, time.Now().Unix())
+		log.Printf("كارت %s: الجهاز غيّر الـMAC من %s إلى %s (نفس الـIP %s) — قفلت الجلسة القديمة",
+			ss.Code, ss.MAC, info.ClientMAC, info.ClientIP)
+	}
 }
 
 // loginHref: رابط فورم الدخول (?login=1) ومعاه البلوب بتاع openNDS. من غير
@@ -776,6 +816,7 @@ func (s *Server) handleFASResume(w http.ResponseWriter, r *http.Request) {
 		s.cardDone(w, st, info)
 		return
 	}
+	s.store.ClearReconnect(sess.ID)
 	if landing := statusLandingURL(info, continueURL(info)); landing != "" {
 		if authURL := ndsAuthURL(info, s.rhid(info.HID), landing, lim.custom); authURL != "" {
 			log.Printf("«كمل» %s (كارت %s) — بنأكد بالباقي", info.ClientMAC, sess.Code)

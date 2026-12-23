@@ -96,6 +96,12 @@ func (n *NDS) Deauth(mac string) error {
 	return err
 }
 
+// ndsConnected: الجهاز موثّق فعلاً وعنده نت. openNDS بيعرض في نفس القايمة
+// الأجهزة اللي لسه واقفة على البوابة (Preauthenticated)، ودي مش متصلة.
+func ndsConnected(c ndsClient) bool {
+	return !strings.EqualFold(c.State, "Preauthenticated")
+}
+
 func (n *NDS) Clients() (map[string]ndsClient, error) {
 	out, err := n.run("json")
 	if err != nil {

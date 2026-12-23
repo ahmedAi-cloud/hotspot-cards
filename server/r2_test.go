@@ -286,7 +286,7 @@ func TestSessionNotClosedBeforeSeen(t *testing.T) {
 	if s.store.MarkMissing(sess.ID, 3) {
 		t.Fatal("اتقفلت في تاني غياب")
 	}
-	s.store.MarkSeen(sess.ID)
+	s.store.MarkSeen(sess.ID, true)
 	if !s.store.MarkMissing(sess.ID, 3) {
 		t.Fatal("بعد ما اتشافت واختفت لازم تتقفل فورا")
 	}

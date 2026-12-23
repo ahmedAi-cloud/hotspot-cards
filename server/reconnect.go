@@ -223,6 +223,7 @@ func (s *Server) reauthPending(now int64, clients map[string]ndsClient) {
 			log.Printf("إعادة تأكيد %s (من غير متصفح): %v", mac, err)
 			continue
 		}
+		s.store.ClearReconnect(sess.ID)
 		delete(s.pending, mac)
 		log.Printf("رجعت %s من غير متصفح — أكدتها بالباقي (كارت %s)", mac, sess.Code)
 	}

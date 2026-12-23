@@ -696,14 +696,18 @@ func (s *Store) SessionsFor(code string) []Session {
 	return out
 }
 
-// MarkSeen: الجهاز ظهر في ndsctl — الجلسة بقت مؤكدة.
-func (s *Store) MarkSeen(sessionID string) {
+// MarkSeen: الجهاز ظهر في ndsctl — الجلسة بقت مؤكدة. connected=false معناها إنه
+// ظاهر بس لسه Preauthenticated (واقف على البوابة من غير نت): علامة ReconnectAt
+// بتفضل، لأن الجهاز اللي قفلناه إحنا ممكن يفضل في قايمة openNDS بالحالة دي.
+func (s *Store) MarkSeen(sessionID string, connected bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if ss, ok := s.db.Sessions[sessionID]; ok {
 		ss.Seen = true
 		ss.MissCount = 0
-		ss.ReconnectAt = 0
+		if connected {
+			ss.ReconnectAt = 0
+		}
 	}
 }
 
@@ -743,6 +747,17 @@ func (s *Store) SetReconnect(sessionID string, now int64) {
 	defer s.mu.Unlock()
 	if ss, ok := s.db.Sessions[sessionID]; ok {
 		ss.ReconnectAt = now
+		s.dirty = true
+	}
+}
+
+// ClearReconnect: الجهاز بيتأكد تاني دلوقتي، فجلسته بترجع تتحسب جهاز متصل من
+// اللحظة دي من غير ما نستنى دورة الـpoll.
+func (s *Store) ClearReconnect(sessionID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if ss, ok := s.db.Sessions[sessionID]; ok && ss.ReconnectAt != 0 {
+		ss.ReconnectAt = 0
 		s.dirty = true
 	}
 }
@@ -803,14 +818,33 @@ func (s *Store) LoginCard(code, mac, ip string, now int64) (Session, error) {
 		return Session{}, errors.New("الكارت خلص")
 	}
 	// shared users
+	// الجلسة اللي قفلناها إحنا في openNDS لصفحة المتبقي (ReconnectAt > 0) مش
+	// جهاز متصل، دي سجل عشان صاحبها يشوف رصيده — فمش بتتحسب.
 	active := 0
+	var parked []*Session
 	for _, ss := range s.db.Sessions {
-		if ss.Active && normalizeCode(ss.Code) == normalizeCode(c.Code) && !strings.EqualFold(ss.MAC, mac) {
-			active++
+		if !ss.Active || normalizeCode(ss.Code) != normalizeCode(c.Code) || strings.EqualFold(ss.MAC, mac) {
+			continue
 		}
+		if ss.ReconnectAt > 0 {
+			parked = append(parked, ss)
+			continue
+		}
+		active++
 	}
 	if p.SharedUsers > 0 && active >= p.SharedUsers {
 		return Session{}, errors.New("الكارت مستخدم على جهاز تاني")
+	}
+	// بس لو سبناها مفتوحة، الجهاز القديم كان هيرجع يتأكد منها على طول ويبقى
+	// الكارت شغال على أجهزة أكتر من المسموح. فبنقفل الأقدم لحد ما الجهاز
+	// الجديد يبقى له مكان؛ ولو القديم رجع بيعدّي على نفس فحص عدد الأجهزة.
+	if p.SharedUsers > 0 {
+		sort.Slice(parked, func(i, j int) bool { return parked[i].ReconnectAt < parked[j].ReconnectAt })
+		for len(parked) > 0 && active+len(parked) >= p.SharedUsers {
+			parked[0].Active = false
+			parked[0].Ended = now
+			parked = parked[1:]
+		}
 	}
 	// close any stale session for this mac
 	for _, ss := range s.db.Sessions {

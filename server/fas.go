@@ -806,6 +806,9 @@ func humanDur(sec int64) string {
 	}
 	h := sec / 3600
 	m := (sec % 3600) / 60
+	if h > 0 && m == 0 {
+		return fmt.Sprintf("%d ساعة", h) // «24 ساعة» مش «24 ساعة و0 دقيقة»
+	}
 	if h > 0 {
 		return fmt.Sprintf("%d ساعة و%d دقيقة", h, m)
 	}

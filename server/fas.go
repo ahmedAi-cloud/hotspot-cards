@@ -633,6 +633,37 @@ func (s *Server) resumeCard(info fasInfo, last *Session) (*Session, error) {
 	return &sess, nil
 }
 
+// loginHref: رابط فورم الدخول (?login=1) ومعاه البلوب بتاع openNDS. من غير
+// البلوب كان حقل fas في الفورم بيطلع فاضي و/login بيرفض بـ«افتح الصفحة من
+// الشبكة الأول». الناتج آمن جوه onclick='...' (QueryEscape + HTML escape).
+func loginHref(raw string) string {
+	u := "/fas?login=1"
+	if raw != "" {
+		u += "&fas=" + url.QueryEscape(raw)
+	}
+	return html.EscapeString(u)
+}
+
+// pricesHref: رابط صفحة الأسعار بنفس البلوب، عشان «رجوع للدخول» يرجع بيه.
+func pricesHref(raw string) string {
+	u := "/prices"
+	if raw != "" {
+		u += "?fas=" + url.QueryEscape(raw)
+	}
+	return html.EscapeString(u)
+}
+
+// formRaw: قيمة حقل fas في فورم الدخول. لو الصفحة اتفتحت من غير بلوب (زرار من
+// /status أو /prices أو قالب محفوظ فيه الرابط القديم) والـMAC/IP جايين من جدول
+// جيران الراوتر، بنبني بلوب خام (المستوى 0) بيهم. /login بيتحقق من نفس الحاجات:
+// IP الطلب = IP البلوب، والـMAC هو صاحب الـIP في جدول الجيران، وتذكرة الجهاز.
+func formRaw(info fasInfo) string {
+	if info.Raw != "" || info.ClientMAC == "" || info.ClientIP == "" {
+		return info.Raw
+	}
+	return "clientip=" + info.ClientIP + ", clientmac=" + info.ClientMAC
+}
+
 // resumeMsg: الرسالة فوق زر «كمل» في صفحة المتبقي قبل الاتصال.
 const resumeMsg = "اضغط «كمل» عشان تتصل"
 
@@ -800,7 +831,7 @@ func (s *Server) lastCardPage(w http.ResponseWriter, st Settings, info fasInfo, 
 		msg, tone = "الكارت متوقف — كلّم صاحب الشبكة", toneBad
 	}
 	// نفس كارت الجهاز بيرجع لوحده من غير كود، فالزرار ده لكارت جديد بس.
-	extra := `<button type="button" class="btn" onclick="location.href='/fas?login=1'">إدخال كارت جديد</button>`
+	extra := `<button type="button" class="btn" onclick="location.href='` + loginHref(info.Raw) + `'">إدخال كارت جديد</button>`
 	s.statusPage(w, st, info, nil, c.Code, msg, tone, extra)
 }
 

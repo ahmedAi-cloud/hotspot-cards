@@ -60,7 +60,7 @@ func TestPortalPages(t *testing.T) {
 	}
 
 	// صفحة الأسعار بتعرض المدة والحجم والسعر بس — بدون اسم الباقة ولا السرعة
-	prices := srv.portalPrices(st)
+	prices := srv.portalPrices(st, fasInfo{})
 	for _, want := range []string{"10 جيجا", "30 يوم", "100 جنيه", `class="badge"`, `class="price-cell"`} {
 		if !strings.Contains(prices, want) {
 			t.Fatalf("صفحة الأسعار ناقصة %q", want)
@@ -106,7 +106,7 @@ func TestPortalPricesCustomRowTemplate(t *testing.T) {
 		`{{#rows}}<tr><td>{{name}}</td><td>{{speed}}</td><td>{{days}}</td></tr>{{/rows}}` +
 		`</table>{{wa}}</body></html>`
 
-	out := srv.portalPrices(st)
+	out := srv.portalPrices(st, fasInfo{})
 	for _, want := range []string{"باقة 10 جيجا", "4 ميجا", "30 يوم"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("التصميم المخصص بـ{{#rows}} ناقص %q: %s", want, out)
@@ -118,7 +118,7 @@ func TestPortalPricesCustomRowTemplate(t *testing.T) {
 
 	// تصميم مخصص قديم من غير {{#rows}} لازم يفضل شغال بصف السيرفر الجاهز
 	st.PortalPrices = `<html><body><table>{{rows}}</table></body></html>`
-	old := srv.portalPrices(st)
+	old := srv.portalPrices(st, fasInfo{})
 	if !strings.Contains(old, "30 يوم") {
 		t.Fatalf("التصميم القديم من غير {{#rows}} المفروض يشتغل بصف السيرفر: %s", old)
 	}
@@ -129,7 +129,7 @@ func TestPortalPricesCustomRowTemplate(t *testing.T) {
 		t.Fatalf("pricesStarterTemplate لازم يحتوي على {{#rows}}..{{/rows}}: %s", starter)
 	}
 	st.PortalPrices = starter
-	rendered := srv.portalPrices(st)
+	rendered := srv.portalPrices(st, fasInfo{})
 	if !strings.Contains(rendered, "30 يوم") || strings.Contains(rendered, "{{#rows}}") {
 		t.Fatalf("النسخة الافتراضية المنسوخة لازم تترندر صح: %s", rendered)
 	}
@@ -146,7 +146,7 @@ func TestPortalPricesRoundsGB(t *testing.T) {
 			t.Fatalf("profile %d: %v", mb, err)
 		}
 	}
-	out := srv.portalPrices(srv.store.Settings())
+	out := srv.portalPrices(srv.store.Settings(), fasInfo{})
 	for _, want := range []string{"1000 ميجا", "2 جيجا", "10 جيجا", "20 جيجا"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("صفحة الأسعار ناقصة %q (المفروض تقريب لأقرب جيجا): %s", want, out)

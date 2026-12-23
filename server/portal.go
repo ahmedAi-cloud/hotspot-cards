@@ -352,7 +352,7 @@ func (s *Server) portalLogin(st Settings, info fasInfo, tid, errMsg string) stri
 		"ip":     html.EscapeString(info.ClientIP),
 		"mac":    html.EscapeString(info.ClientMAC),
 		"tid":    html.EscapeString(tid),
-		"raw":    html.EscapeString(info.Raw),
+		"raw":    html.EscapeString(formRaw(info)),
 		"note":   html.EscapeString(st.Note),
 		"phone":  html.EscapeString(st.Phone),
 		"portal": portalURL(info.PortalHost),
@@ -382,7 +382,7 @@ func (s *Server) portalLogin(st Settings, info fasInfo, tid, errMsg string) stri
 <button type="button" class="eye" id="eyeBtn" aria-label="إظهار أو إخفاء الكود"><svg viewBox="0 0 24 24"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg></button>
 </div>
 <button class="btn" id="goBtn" type="submit">اتصل</button>
-<button type="button" class="back" onclick="location.href='/prices'">الأسعار</button>
+<button type="button" class="back" onclick="location.href='` + pricesHref(info.Raw) + `'">الأسعار</button>
 </form>`)
 	if st.Note != "" {
 		fmt.Fprintf(&b, `<div class="note">%s</div>`, vars["note"])
@@ -457,11 +457,11 @@ func (s *Server) portalStatus(st Settings, info fasInfo, sess *Session, c *Card,
 		b.WriteString(`<script>setTimeout(function(){location.reload()},30000)</script>`)
 	}
 	b.WriteString(`<button class="back" type="button" onclick="location.reload()">تحديث</button>`)
-	b.WriteString(`<button class="back" type="button" onclick="location.href='/prices'">الأسعار</button>`)
+	b.WriteString(`<button class="back" type="button" onclick="location.href='` + pricesHref(info.Raw) + `'">الأسعار</button>`)
 	// زرار الدخول تحت: بنسيبه لما الصفحة أصلاً فيها زرار «إدخال كارت جديد»
 	// (صفحة الكارت اللي خلص) عشان مايبقاش فيه زرارين بنفس الاسم.
 	if !strings.Contains(extra, "/fas?login=1") {
-		b.WriteString(`<button class="back" type="button" onclick="location.href='/fas?login=1'">دخول بكارت تاني</button>`)
+		b.WriteString(`<button class="back" type="button" onclick="location.href='` + loginHref(info.Raw) + `'">دخول بكارت تاني</button>`)
 	}
 	if st.Phone != "" {
 		fmt.Fprintf(&b, `<div class="note">للاشتراك أو الاستفسار: %s</div>`, vars["phone"])
@@ -474,7 +474,7 @@ func (s *Server) portalStatus(st Settings, info fasInfo, sess *Session, c *Card,
 
 // ---------- صفحة الأسعار ----------
 
-func (s *Server) portalPrices(st Settings) string {
+func (s *Server) portalPrices(st Settings, info fasInfo) string {
 	var rows strings.Builder
 	rowVars := make([]map[string]string, 0)
 	for _, p := range s.store.Profiles() {
@@ -505,7 +505,8 @@ func (s *Server) portalPrices(st Settings) string {
 		"net":   html.EscapeString(st.NetName),
 		"rows":  rows.String(),
 		"phone": html.EscapeString(st.Phone),
-		"back":  "/fas",
+		"back":  loginHref(info.Raw),
+		"login": loginHref(info.Raw),
 		"wa":    waButton(st.Phone, "عايز باقة حسب طلبك؟ كلّمنا"),
 	}
 	if tpl := strings.TrimSpace(st.PortalPrices); tpl != "" {
@@ -521,7 +522,7 @@ func (s *Server) portalPrices(st Settings) string {
 <tr><th>المدة</th><th>الحجم</th><th>السعر</th></tr>`)
 	b.WriteString(rows.String())
 	b.WriteString(`</table>`)
-	b.WriteString(`<button class="back" type="button" onclick="location.href='/fas?login=1'">رجوع للدخول</button>`)
+	b.WriteString(`<button class="back" type="button" onclick="location.href='` + loginHref(info.Raw) + `'">رجوع للدخول</button>`)
 	b.WriteString(vars["wa"])
 	if st.Phone != "" {
 		fmt.Fprintf(&b, `<div class="note">للاشتراك أو الاستفسار: %s</div>`, vars["phone"])
@@ -544,7 +545,7 @@ func pricesStarterTemplate() string {
 <tr><th>المدة</th><th>الحجم</th><th>السعر</th></tr>
 {{#rows}}<tr><td><span class="badge">{{days}}</span></td><td>{{data}}</td><td><span class="price-cell">{{price}}</span></td></tr>{{/rows}}
 </table>`)
-	b.WriteString(`<button class="back" type="button" onclick="location.href='/fas?login=1'">رجوع للدخول</button>`)
+	b.WriteString(`<button class="back" type="button" onclick="location.href='{{login}}'">رجوع للدخول</button>`)
 	b.WriteString(`{{wa}}`)
 	b.WriteString(`<div class="note">للاشتراك أو الاستفسار: {{phone}}</div>`)
 	b.WriteString(`</div>`)
@@ -622,5 +623,5 @@ func (s *Server) handleFASStatus(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleFASPrices(w http.ResponseWriter, r *http.Request) {
 	st := s.store.Settings()
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_, _ = w.Write([]byte(s.portalPrices(st)))
+	_, _ = w.Write([]byte(s.portalPrices(st, parseFAS(r.URL.Query().Get("fas")))))
 }

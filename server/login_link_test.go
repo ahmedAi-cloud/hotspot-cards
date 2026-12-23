@@ -85,7 +85,7 @@ func TestLoginLinksCarryBlob(t *testing.T) {
 	want := html.EscapeString("/fas?login=1&fas=" + url.QueryEscape(blob))
 	info := parseFAS(blob)
 
-	// صفحة الحالة: «دخول بكارت تاني»
+	// صفحة الحالة والكارت فيه رصيد: مفيش زرار كارت جديد خالص
 	p := s.store.Profiles()[0]
 	codes, _ := s.store.GenerateCards(p.ID, 1, "b", "")
 	sess, err := s.store.LoginCard(codes[0], info.ClientMAC, info.ClientIP, time.Now().Unix())
@@ -93,8 +93,8 @@ func TestLoginLinksCarryBlob(t *testing.T) {
 		t.Fatal(err)
 	}
 	c, _ := s.store.Card(codes[0])
-	if out := s.portalStatus(st, info, &sess, c, &p, "", "", ""); !strings.Contains(out, want) {
-		t.Fatalf("«دخول بكارت تاني» من غير البلوب:\n%s", out)
+	if out := s.portalStatus(st, info, &sess, c, &p, "", "", ""); strings.Contains(out, "login=1") {
+		t.Fatalf("متصل والكارت فيه رصيد وظهر زرار كارت جديد:\n%s", out)
 	}
 	// صفحة الكارت الخلصان: «إدخال كارت جديد»
 	s.store.ApplyUsage(sess.ID, 60, int64(p.DataMB)*1024*1024, time.Now().Unix())

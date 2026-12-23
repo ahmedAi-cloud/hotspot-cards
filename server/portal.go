@@ -458,11 +458,8 @@ func (s *Server) portalStatus(st Settings, info fasInfo, sess *Session, c *Card,
 	}
 	b.WriteString(`<button class="back" type="button" onclick="location.reload()">تحديث</button>`)
 	b.WriteString(`<button class="back" type="button" onclick="location.href='` + pricesHref(info.Raw) + `'">الأسعار</button>`)
-	// زرار الدخول تحت: بنسيبه لما الصفحة أصلاً فيها زرار «إدخال كارت جديد»
-	// (صفحة الكارت اللي خلص) عشان مايبقاش فيه زرارين بنفس الاسم.
-	if !strings.Contains(extra, "/fas?login=1") {
-		b.WriteString(`<button class="back" type="button" onclick="location.href='` + loginHref(info.Raw) + `'">دخول بكارت تاني</button>`)
-	}
+	// مفيش زرار كارت جديد ثابت هنا: العميل المتصل والكارت فيه رصيد مالوش لازمة
+	// بيه. صفحة الكارت الخلصان (lastCardPage) بتبعت «إدخال كارت جديد» في extra.
 	if st.Phone != "" {
 		fmt.Fprintf(&b, `<div class="note">للاشتراك أو الاستفسار: %s</div>`, vars["phone"])
 	}

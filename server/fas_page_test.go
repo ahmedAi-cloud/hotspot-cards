@@ -109,11 +109,11 @@ func TestFASGetWithoutBlob(t *testing.T) {
 	if !strings.Contains(body2, "المتبقي من الباقة") {
 		t.Fatalf("صفحة الحالة مش فيها المتبقي من الباقة: %s", body2[:min(len(body2), 600)])
 	}
-	if !strings.Contains(body2, "fas?login=1") {
-		t.Fatalf("صفحة الحالة مش فيها زرار «دخول بكارت تاني»: %s", body2[:min(len(body2), 600)])
+	if strings.Contains(body2, "fas?login=1") {
+		t.Fatalf("متصل والكارت فيه رصيد: المفروض مفيش زرار كارت جديد: %s", body2[:min(len(body2), 600)])
 	}
 
-	// وزرار «دخول بكارت تاني» (login=1) لازم يرجّعه لفورم الدخول
+	// ورابط login=1 (من صفحة الكارت الخلصان) لازم يرجّعه لفورم الدخول
 	rec3 := httptest.NewRecorder()
 	req3 := httptest.NewRequest("GET", "/fas?login=1", nil)
 	req3.RemoteAddr = ip + ":5555"
@@ -124,7 +124,7 @@ func TestFASGetWithoutBlob(t *testing.T) {
 	}
 }
 
-// صفحة /status: استهلاك الجهاز نفسه، بتحدّث نفسها، وفيها طرق التحديث والدخول بكارت تاني.
+// صفحة /status: استهلاك الجهاز نفسه، بتحدّث نفسها، ومفيش زرار كارت جديد طول ما الكارت فيه رصيد.
 func TestFASStatusPageShowsUsageAndRefreshes(t *testing.T) {
 	s := testServer(t)
 	const mac = "AA:BB:CC:DD:EE:61"
@@ -151,10 +151,13 @@ func TestFASStatusPageShowsUsageAndRefreshes(t *testing.T) {
 	rec := httptest.NewRecorder()
 	noStore(s.handleFASStatus)(rec, req)
 	body := rec.Body.String()
-	for _, want := range []string{"المتبقي من الباقة", "المستهلك", "الأيام المتبقية", "location.reload()", "setTimeout", "fas?login=1"} {
+	for _, want := range []string{"المتبقي من الباقة", "المستهلك", "الأيام المتبقية", "location.reload()", "setTimeout"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("صفحة الحالة ناقصة %q: %s", want, body[:min(len(body), 800)])
 		}
+	}
+	if strings.Contains(body, "fas?login=1") || strings.Contains(body, "كارت جديد") || strings.Contains(body, "بكارت تاني") {
+		t.Fatalf("متصل والكارت فيه رصيد: المفروض مفيش زرار كارت جديد: %s", body[:min(len(body), 800)])
 	}
 }
 

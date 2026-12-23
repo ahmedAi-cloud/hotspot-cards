@@ -377,11 +377,48 @@ func (s *Server) handleFASGet(w http.ResponseWriter, r *http.Request) {
 		s.lastCardPage(w, st, info, sess)
 		return
 	}
-	// مفيش جلسة شغالة: لو الجهاز كان على كارت لسه قريب، بنوريه المتبقي
-	// (صفر لو الكارت خلص) وزر إدخال كارت — مش فورم فاضي.
+	// مفيش جلسة شغالة: لو الجهاز كان على كارت لسه فيه رصيد، بنأكده تلقائيًا
+	// بالباقي من الكارت ونرجّعه على صفحة المتبقي — من غير ما يكتب الكود تاني.
+	// (القواعد كلها بتتطبق: كارت متوقف/خلص/انتهت مدته/جهاز تاني/عدد الأجهزة.)
 	if !forceForm {
 		if last, ok := s.store.LastSessionByMAC(info.ClientMAC); ok && last.Ended > 0 &&
 			time.Now().Unix()-last.Ended < lastCardWindowSec {
+			now := time.Now().Unix()
+			c, hasCard := s.store.Card(last.Code)
+			p, hasProf := s.store.Profile(c.ProfileID)
+			if !hasCard || !hasProf {
+				s.renderForm(w, st, info, s.issueTicket(info), "")
+				return
+			}
+			switch cardStatus(c, p, now) {
+			case "used", "expired", "disabled":
+				// مفيش رصيد نأكده: صفحة المتبقي بصفر وزر إدخال كارت
+				s.lastCardPage(w, st, info, last)
+				return
+			}
+			sess, err := s.resumeCard(info, last)
+			if err != nil {
+				// مش قادر أرجع الجلسة (مثلاً الكارت على جهاز تاني): فورم بالسبب
+				s.renderForm(w, st, info, s.issueTicket(info), err.Error())
+				return
+			}
+			if lim, live := s.reauthLimits(sess, sess.Code); live {
+				if landing := statusLandingURL(info, continueURL(info)); landing != "" {
+					if authURL := ndsAuthURL(info, s.rhid(info.HID), landing, lim.custom); authURL != "" {
+						log.Printf("رجّعت %s على كارت %s تلقائي (من غير كود)", info.ClientMAC, sess.Code)
+						s.renderConnecting(w, st, info, authURL)
+						return
+					}
+				}
+				// إصدارات openNDS اللي مش بتقبل التحويل: ndsctl
+				if aerr := s.nds.Auth(sess.MAC, lim.sessionMin(), sess.RateUp, sess.RateDown,
+					lim.upKB, lim.dnKB, lim.custom); aerr == nil {
+					log.Printf("رجّعت %s على كارت %s تلقائي عبر ndsctl (من غير كود)", info.ClientMAC, sess.Code)
+					s.statusPage(w, st, info, sess, sess.Code, "انت متصل ✓ — الكارت "+sess.Code,
+						toneOK, s.continueBtn(continueURL(info)))
+					return
+				}
+			}
 			s.lastCardPage(w, st, info, last)
 			return
 		}
@@ -613,6 +650,17 @@ func (s *Server) renderConnecting(w http.ResponseWriter, st Settings, info fasIn
 			`<button type="button" onclick="location.href='`+esc+`'">كمّل التصفح</button>`)))
 }
 
+// resumeCard: بيفتح جلسة جديدة لنفس الجهاز على نفس الكارت من غير كود — بالباقي
+// من الكارت (LoginCard بيحسب الحدود من remainSec/remainBytes)، وبنفس قواعد
+// الكارت (متوقف/خلص/جهاز تاني/عدد الأجهزة).
+func (s *Server) resumeCard(info fasInfo, last *Session) (*Session, error) {
+	sess, err := s.store.LoginCard(last.Code, info.ClientMAC, info.ClientIP, time.Now().Unix())
+	if err != nil {
+		return nil, err
+	}
+	return &sess, nil
+}
+
 // lastCardWindowSec: قد إيه بعد ما تقفل الجلسة نفضل نوري صاحبها المتبقي بدل
 // فورم الدخول. الكارت اللي خلص بيتعرض بصفر وزر «إدخال كارت جديد».
 const lastCardWindowSec = 12 * 3600
@@ -635,11 +683,8 @@ func (s *Server) lastCardPage(w http.ResponseWriter, st Settings, info fasInfo, 
 	case "disabled":
 		msg, tone = "الكارت متوقف — كلّم صاحب الشبكة", toneBad
 	}
-	label := "دخول بكارت"
-	if tone == toneBad {
-		label = "إدخال كارت جديد"
-	}
-	extra := `<button type="button" class="btn" onclick="location.href='/fas?login=1'">` + label + `</button>`
+	// نفس كارت الجهاز بيرجع لوحده من غير كود، فالزرار ده لكارت جديد بس.
+	extra := `<button type="button" class="btn" onclick="location.href='/fas?login=1'">إدخال كارت جديد</button>`
 	s.statusPage(w, st, info, nil, c.Code, msg, tone, extra)
 }
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """End-to-end test of hotspotd against a stub ndsctl (no router needed)."""
-import base64, json, os, re, shutil, subprocess, sys, time, urllib.parse, urllib.request
+import base64, io, json, os, re, shutil, subprocess, sys, time, urllib.parse, urllib.request, urllib.response
 
 API = "http://127.0.0.1:18080"
 FAS = "http://127.0.0.1:12080"
@@ -23,6 +23,16 @@ STATE = "/tmp/stub/clients.json"
 CALLS = "/tmp/stub/calls.log"
 DB = "/tmp/stub/test.db.json"
 fails = []
+
+class KeepRedirect(urllib.request.HTTPRedirectHandler):
+    """hotspotd بيحوّل لـ openNDS بـ 302 مباشر (مفيش صفحة وسطانية). مانتبعش
+    التحويل (openNDS مش موجود هنا): بنرجّع الـ Location نفسه كجسم الرد."""
+    def http_error_302(self, req, fp, code, msg, headers):
+        loc = headers.get("Location", "")
+        return urllib.response.addinfourl(io.BytesIO(loc.encode()), headers, req.full_url, 200)
+    http_error_303 = http_error_302
+
+urllib.request.install_opener(urllib.request.build_opener(KeepRedirect))
 
 def decode_custom(page):
     """بيقرا custom من الرابط ويفك url-encode، زي binauth.sh: خام الأول، وbase64url احتياطي."""

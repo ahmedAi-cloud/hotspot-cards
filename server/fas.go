@@ -611,15 +611,15 @@ func (s *Server) reauthLimits(sess *Session, code string) (reauth, bool) {
 	}, true
 }
 
-// renderConnecting: صفحة التحويل القصيرة بين الدخول و openNDS. مفيش أرقام هنا
-// — الصفحة اللي بعدها (/status) هي اللي بتعرض المتبقي.
-func (s *Server) renderConnecting(w http.ResponseWriter, st Settings, info fasInfo, authURL string) {
+// redirectToNDS: تحويل HTTP مباشر لرابط توثيق openNDS، من غير صفحة في النص.
+// صفحة «بنكمّل الاتصال… / كمّل التصفح» اللي كانت هنا كانت بتظهر للعميل كضغطة
+// زيادة. الرابط نفسه زي ما هو، فالتوثيق في openNDS ما اتغيّرش. الجسم مجرد رابط
+// احتياطي لو عميل HTTP مابيتبعش التحويل.
+func (s *Server) redirectToNDS(w http.ResponseWriter, authURL string) {
+	w.Header().Set("Location", authURL)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	esc := html.EscapeString(authURL)
-	_, _ = w.Write([]byte(fasPage(st.NetName,
-		`<meta http-equiv="refresh" content="1;url=`+esc+`">`+
-			`<h1>{{net}}</h1><p class="sub">بنكمّل الاتصال…</p>`+
-			`<button type="button" onclick="location.href='`+esc+`'">كمّل التصفح</button>`)))
+	w.WriteHeader(http.StatusFound)
+	_, _ = w.Write([]byte(`<a href="` + html.EscapeString(authURL) + `">` + html.EscapeString(authURL) + `</a>`))
 }
 
 // resumeCard: بيفتح جلسة جديدة لنفس الجهاز على نفس الكارت من غير كود — بالباقي
@@ -748,7 +748,7 @@ func (s *Server) handleFASResume(w http.ResponseWriter, r *http.Request) {
 	if landing := statusLandingURL(info, continueURL(info)); landing != "" {
 		if authURL := ndsAuthURL(info, s.rhid(info.HID), landing, lim.custom); authURL != "" {
 			log.Printf("«كمل» %s (كارت %s) — بنأكد بالباقي", info.ClientMAC, sess.Code)
-			s.renderConnecting(w, st, info, authURL)
+			s.redirectToNDS(w, authURL)
 			return
 		}
 	}
@@ -934,7 +934,7 @@ func (s *Server) handleFASLogin(w http.ResponseWriter, r *http.Request) {
 		c, _ := s.store.Card(sess.Code)
 		p, _ := s.store.Profile(c.ProfileID)
 		log.Printf("اتصل %s بالكارت %s (باقة %s) عبر openNDS", info.ClientMAC, sess.Code, p.Name)
-		s.renderConnecting(w, st, info, authURL)
+		s.redirectToNDS(w, authURL)
 		return
 	}
 	// احتياطي: إصدارات openNDS اللي مش بتقبل الـ redirect

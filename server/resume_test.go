@@ -37,6 +37,10 @@ func pressKml(t *testing.T, s *Server, blob, ip, page string) string {
 	req.RemoteAddr = ip + ":5555"
 	rec := httptest.NewRecorder()
 	s.handleFASResume(rec, req)
+	if rec.Code == 302 {
+		// التحويل لـ openNDS بيبقى HTTP مباشر من غير صفحة في النص
+		return "REDIRECT " + rec.Header().Get("Location")
+	}
 	return rec.Body.String()
 }
 

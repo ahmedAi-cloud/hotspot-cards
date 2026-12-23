@@ -25,7 +25,7 @@ func TestFASReconnectLandsOnStatusPage(t *testing.T) {
 
 	// «كمل»: التأكيد بالباقي من الكارت وهبوط على صفحة المتبقي
 	out := pressKml(t, s, blob, "10.0.1.11", page)
-	if !strings.Contains(out, `http-equiv="refresh"`) || !strings.Contains(out, "status%3Fok%3D1") {
+	if !strings.HasPrefix(out, "REDIRECT http://") || !strings.Contains(out, "status%3Fok%3D1") {
 		t.Fatalf("«كمل» مش بيأكد ويرجع على صفحة المتبقي:\n%s", out[:min(len(out), 700)])
 	}
 	if !strings.Contains(out, "hc1%7C"+codes[0]) && !strings.Contains(out, "hc1|"+codes[0]) {

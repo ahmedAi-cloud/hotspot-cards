@@ -99,11 +99,15 @@ func TestFASTicketHappyPath(t *testing.T) {
 	s.handleFASLogin(rec2, req2)
 	// بعد الدخول مابنعرضش صفحة نجاح ثابتة: بنحوّل على openNDS وهو بيرجّع
 	// العميل على صفحة المتبقي (/status?ok=1).
-	if rec2.Code != 200 {
+	// تحويل HTTP مباشر لـ openNDS — مفيش صفحة «بنكمّل الاتصال» في النص.
+	if rec2.Code != 302 {
 		t.Fatalf("الدخول فشل: %d", rec2.Code)
 	}
-	page := rec2.Body.String()
-	if !strings.Contains(page, `http-equiv="refresh"`) || !strings.Contains(page, "status%3Fok%3D1") {
+	page := rec2.Header().Get("Location")
+	if strings.Contains(rec2.Body.String(), "كمّل التصفح") || strings.Contains(rec2.Body.String(), `http-equiv="refresh"`) {
+		t.Fatalf("لسه فيه صفحة وسطانية:\n%s", rec2.Body.String())
+	}
+	if !strings.Contains(page, "/opennds_auth/?tok=") || !strings.Contains(page, "status%3Fok%3D1") {
 		t.Fatalf("صفحة الدخول مش بتحوّل على صفحة المتبقي:\n%s", page[:min(len(page), 700)])
 	}
 }

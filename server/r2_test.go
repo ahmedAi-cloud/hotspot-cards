@@ -66,7 +66,8 @@ func TestFASNeighborMatchAllows(t *testing.T) {
 	req2.RemoteAddr = "10.0.0.50:5555"
 	rec2 := httptest.NewRecorder()
 	s.handleFASLogin(rec2, req2)
-	if rec2.Code != 200 {
+	// نجاح الدخول = تحويل 302 مباشر لـ openNDS
+	if rec2.Code != 302 {
 		t.Fatalf("جهاز مطابق اترفض: %d", rec2.Code)
 	}
 }

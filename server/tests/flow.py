@@ -222,10 +222,19 @@ def main():
         # بعد الدخول مفيش صفحة نجاح ثابتة: بنحوّل على openNDS وهو بيرجّع
         # العميل على صفحة المتبقي (/status?ok=1)
         check("login redirects to status page", "status%3Fok%3D1" in page, page[:200])
-        # reconnect: نفس الجهاز يرجع صفحة الدخول وعنده جلسة شغالة -> تأكيد
-        # تلقائي وهبوط على صفحة المتبقي (مش رسالة «متصل بالفعل»)
-        _rb, page_re, _rt = fas_get("A4:2B:8C:11:03:9F")
-        check("reconnect lands on status page", "status%3Fok%3D1" in page_re, page_re[:200])
+        # reconnect: نفس الجهاز يرجع صفحة الدخول وعنده جلسة شغالة -> صفحة
+        # المتبقي بزر «كمل» ومفيش أي تأكيد تلقائي؛ الضغط على «كمل» هو اللي بيأكد
+        rb, page_re, rt = fas_get("A4:2B:8C:11:03:9F")
+        check("reconnect shows balance + كمل, no auto auth",
+              'action="/resume"' in page_re and "status%3Fok%3D1" not in page_re
+              and 'http-equiv="refresh"' not in page_re, page_re[:200])
+        set_neigh("127.0.0.1", "A4:2B:8C:11:03:9F")
+        req_r = urllib.request.Request(FAS + "/resume", method="POST",
+                                       data=urllib.parse.urlencode({"fas": rb, "t": rt}).encode())
+        req_r.add_header("Content-Type", "application/x-www-form-urlencoded")
+        with urllib.request.urlopen(req_r, timeout=10) as r:
+            page_kml = r.read().decode()
+        check("كمل re-auths and lands on status page", "status%3Fok%3D1" in page_kml, page_kml[:200])
         # المسار الأساسي: redirect لـ openNDS بالـ rhid والحدود في custom
         check("redirect to openNDS authdir", "http://192.168.1.1:2050/opennds_auth/?tok=" in page, page[:300])
         check("redirect carries rhid tok", "tok=" in page and len(page) > 0)

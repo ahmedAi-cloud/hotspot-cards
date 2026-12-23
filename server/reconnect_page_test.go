@@ -8,9 +8,9 @@ import (
 	"time"
 )
 
-// كل reconnect: الجهاز اللي له جلسة شغالة وبيوصل صفحة الدخول تاني (openNDS
-// شايفه محتاج توثيق) لازم يتأكد تلقائيًا ويهبط على صفحة المتبقي — مش رسالة
-// «انت متصل بالفعل» ولا صفحة نجاح ثابتة.
+// كل reconnect: الجهاز اللي له جلسة شغالة وبيوصل صفحة الدخول تاني لازم يشوف
+// صفحة المتبقي بزر «كمل» — من غير أي تأكيد تلقائي ولا تحويل. الضغط على «كمل»
+// هو اللي بيأكد بالباقي من الكارت ويهبّط على صفحة «متصل».
 func TestFASReconnectLandsOnStatusPage(t *testing.T) {
 	s := testServer(t)
 	p := s.store.Profiles()[0]
@@ -20,17 +20,16 @@ func TestFASReconnectLandsOnStatusPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	blob := fasBlob(mac, "10.0.1.11", "hidR", "http://example.com/")
-	req := httptest.NewRequest("GET", "/fas?fas="+url.QueryEscape(blob), nil)
-	req.RemoteAddr = "10.0.1.11:5555"
-	rec := httptest.NewRecorder()
-	s.handleFASGet(rec, req)
-	page := rec.Body.String()
-	if !strings.Contains(page, `http-equiv="refresh"`) || !strings.Contains(page, "status%3Fok%3D1") {
-		t.Fatalf("reconnect مش بيرجع على صفحة المتبقي:\n%s", page[:min(len(page), 700)])
+	page := fasGetPage(t, s, blob, "10.0.1.11")
+	assertResumePage(t, page)
+
+	// «كمل»: التأكيد بالباقي من الكارت وهبوط على صفحة المتبقي
+	out := pressKml(t, s, blob, "10.0.1.11", page)
+	if !strings.Contains(out, `http-equiv="refresh"`) || !strings.Contains(out, "status%3Fok%3D1") {
+		t.Fatalf("«كمل» مش بيأكد ويرجع على صفحة المتبقي:\n%s", out[:min(len(out), 700)])
 	}
-	// والحدود بتتبعت بالباقي من الكارت مش بالرصيد الأصلي
-	if !strings.Contains(page, "hc1%7C"+codes[0]) && !strings.Contains(page, "hc1|"+codes[0]) {
-		t.Fatalf("الـcustom مش مبعوت في إعادة التأكيد:\n%s", page[:min(len(page), 700)])
+	if !strings.Contains(out, "hc1%7C"+codes[0]) && !strings.Contains(out, "hc1|"+codes[0]) {
+		t.Fatalf("الـcustom مش مبعوت في إعادة التأكيد:\n%s", out[:min(len(out), 700)])
 	}
 }
 

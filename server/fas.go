@@ -214,6 +214,7 @@ func (s *Server) routesFAS(m *http.ServeMux) {
 	m.HandleFunc("GET /{$}", noStore(s.handleFASGet))
 	m.HandleFunc("GET /fas", noStore(s.handleFASGet))
 	m.HandleFunc("POST /login", noStore(s.handleFASLogin))
+	m.HandleFunc("POST /resume", noStore(s.handleFASResume))
 	m.HandleFunc("GET /status", noStore(s.handleFASStatus))
 	m.HandleFunc("GET /prices", noStore(s.handleFASPrices))
 }
@@ -361,25 +362,19 @@ func (s *Server) handleFASGet(w http.ResponseWriter, r *http.Request) {
 			s.statusPage(w, st, info, sess, sess.Code, "انت متصل ✓", toneOK, s.continueBtn(continueURL(info)))
 			return
 		}
-		// تحويل حقيقي من openNDS والجهاز لسه له جلسة عندنا: بنأكد الجلسة تاني
-		// بالباقي من الكارت (مش بالرصيد الأصلي) وبنهبّط على صفحة المتبقي.
-		// كده أي reconnect بيمر على صفحة الحالة: المتبقي الأول، وبعدها «متصل».
-		if lim, live := s.reauthLimits(sess, sess.Code); live {
-			if landing := statusLandingURL(info, continueURL(info)); landing != "" {
-				if authURL := ndsAuthURL(info, s.rhid(info.HID), landing, lim.custom); authURL != "" {
-					log.Printf("إعادة تأكيد %s (كارت %s) — راجع لصفحة المتبقي", info.ClientMAC, sess.Code)
-					s.renderConnecting(w, st, info, authURL)
-					return
-				}
-			}
+		// تحويل حقيقي من openNDS والجهاز لسه له جلسة عندنا (reconnect): بنوريه
+		// صفحة المتبقي بزر «كمل» ومابنأكدش حاجة لوحدنا — التأكيد التلقائي كان
+		// بيخلّي التليفون يقفل صفحة البوابة قبل ما العميل يقرا رصيده.
+		if _, live := s.reauthLimits(sess, sess.Code); live {
+			s.resumePage(w, st, info, sess, sess.Code)
+			return
 		}
 		// مفيش رصيد باقي: صفحة المتبقي بصفر وزر كارت جديد
 		s.lastCardPage(w, st, info, sess)
 		return
 	}
-	// مفيش جلسة شغالة: لو الجهاز كان على كارت لسه فيه رصيد، بنأكده تلقائيًا
-	// بالباقي من الكارت ونرجّعه على صفحة المتبقي — من غير ما يكتب الكود تاني.
-	// (القواعد كلها بتتطبق: كارت متوقف/خلص/انتهت مدته/جهاز تاني/عدد الأجهزة.)
+	// مفيش جلسة شغالة: لو الجهاز كان على كارت لسه فيه رصيد، بنوريه المتبقي بزر
+	// «كمل» — الضغط عليه هو اللي بيرجّعه على نفس الكارت من غير كود (/resume).
 	if !forceForm {
 		if last, ok := s.store.LastSessionByMAC(info.ClientMAC); ok && last.Ended > 0 &&
 			time.Now().Unix()-last.Ended < lastCardWindowSec {
@@ -396,30 +391,7 @@ func (s *Server) handleFASGet(w http.ResponseWriter, r *http.Request) {
 				s.lastCardPage(w, st, info, last)
 				return
 			}
-			sess, err := s.resumeCard(info, last)
-			if err != nil {
-				// مش قادر أرجع الجلسة (مثلاً الكارت على جهاز تاني): فورم بالسبب
-				s.renderForm(w, st, info, s.issueTicket(info), err.Error())
-				return
-			}
-			if lim, live := s.reauthLimits(sess, sess.Code); live {
-				if landing := statusLandingURL(info, continueURL(info)); landing != "" {
-					if authURL := ndsAuthURL(info, s.rhid(info.HID), landing, lim.custom); authURL != "" {
-						log.Printf("رجّعت %s على كارت %s تلقائي (من غير كود)", info.ClientMAC, sess.Code)
-						s.renderConnecting(w, st, info, authURL)
-						return
-					}
-				}
-				// إصدارات openNDS اللي مش بتقبل التحويل: ndsctl
-				if aerr := s.nds.Auth(sess.MAC, lim.sessionMin(), sess.RateUp, sess.RateDown,
-					lim.upKB, lim.dnKB, lim.custom); aerr == nil {
-					log.Printf("رجّعت %s على كارت %s تلقائي عبر ndsctl (من غير كود)", info.ClientMAC, sess.Code)
-					s.statusPage(w, st, info, sess, sess.Code, "انت متصل ✓ — الكارت "+sess.Code,
-						toneOK, s.continueBtn(continueURL(info)))
-					return
-				}
-			}
-			s.lastCardPage(w, st, info, last)
+			s.resumePage(w, st, info, nil, last.Code)
 			return
 		}
 	}
@@ -659,6 +631,150 @@ func (s *Server) resumeCard(info fasInfo, last *Session) (*Session, error) {
 		return nil, err
 	}
 	return &sess, nil
+}
+
+// resumeMsg: الرسالة فوق زر «كمل» في صفحة المتبقي قبل الاتصال.
+const resumeMsg = "اضغط «كمل» عشان تتصل"
+
+// cardDoneMsg: لما العميل يضغط «كمل» والكارت مفيهوش رصيد أو مدته خلصت.
+const cardDoneMsg = "الكارت خلصان"
+
+// resumeBtn: زر «كمل» — فورم POST لـ /resume بنفس البلوب وتذكرة جديدة مربوطة
+// بالجهاز. نفس شكل زرار «اتصل» في صفحة الدخول (class="btn").
+func (s *Server) resumeBtn(info fasInfo) string {
+	return `<form method="post" action="/resume" autocomplete="off">` +
+		`<input type="hidden" name="fas" value="` + html.EscapeString(info.Raw) + `">` +
+		`<input type="hidden" name="t" value="` + html.EscapeString(s.issueTicket(info)) + `">` +
+		`<button class="btn" type="submit">كمل</button></form>`
+}
+
+// resumePage: صفحة المتبقي قبل الاتصال: الرصيد + زر «كمل». مفيش أي تأكيد ولا
+// تايمر بيوصّل العميل لوحده. بنعلّم إن الجهاز ده شاف البوابة، عشان
+// reauthPending مايأكدهوش من ورا ظهره (ده للأجهزة اللي مالهاش متصفح بس).
+func (s *Server) resumePage(w http.ResponseWriter, st Settings, info fasInfo, sess *Session, code string) {
+	s.notePortalSeen(info.ClientMAC)
+	s.statusPage(w, st, info, sess, code, resumeMsg, toneNote, s.resumeBtn(info))
+}
+
+// notePortalSeen: الجهاز فتح صفحة البوابة بنفسه (فيه متصفح).
+func (s *Server) notePortalSeen(mac string) {
+	mac = upperMAC(mac)
+	if mac == "" {
+		return
+	}
+	s.pendingMu.Lock()
+	if s.portalSeen == nil {
+		s.portalSeen = map[string]int64{}
+	}
+	s.portalSeen[mac] = time.Now().Unix()
+	s.pendingMu.Unlock()
+}
+
+// cardDone: الكارت مفيهوش رصيد أو مدته خلصت وقت ما العميل ضغط «كمل»:
+// «الكارت خلصان» وصفحة إدخال الكارت.
+func (s *Server) cardDone(w http.ResponseWriter, st Settings, info fasInfo) {
+	s.renderForm(w, st, info, s.issueTicket(info), cardDoneMsg)
+}
+
+// handleFASResume: POST /resume — العميل ضغط «كمل» في صفحة المتبقي. هنا بس
+// بنأكد الجلسة، بنفس طريقة التأكيد اللي كانت بتحصل تلقائي، وبعدها صفحة «متصل».
+func (s *Server) handleFASResume(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "bad form", 400)
+		return
+	}
+	st := s.store.Settings()
+	info := parseFAS(r.PostFormValue("fas"))
+	info.PortalHost = r.Host
+	tid := r.PostFormValue("t")
+	if info.ClientMAC == "" || info.ClientIP == "" {
+		s.renderForm(w, st, info, "", "افتح الصفحة من الشبكة الأول")
+		return
+	}
+	// نفس حماية /login: الطلب من نفس الـIP اللي في البلوب، والـMAC صاحب الـIP
+	// فعلاً، ومعاه تذكرة أصدرناها للجهاز ده.
+	if host := remoteHost(r.RemoteAddr); host != "" && host != info.ClientIP {
+		log.Printf("«كمل» مرفوض: الطلب من %s والبلوب بيقول %s", host, info.ClientIP)
+		http.Error(w, "طلب غير صالح", 403)
+		return
+	}
+	if err := s.checkNeighbor(info); err != nil {
+		log.Printf("«كمل» مرفوض (%s / %s): %v", info.ClientIP, info.ClientMAC, err)
+		s.renderBlocked(w, st)
+		return
+	}
+	if _, ok := s.useTicket(tid, info); !ok {
+		// التذكرة قدمت (الصفحة فضلت مفتوحة كتير): نفس الصفحة بزر جديد
+		s.resumeStale(w, st, info)
+		return
+	}
+	s.burnTicket(tid)
+	now := time.Now().Unix()
+
+	sess, active := s.store.ActiveSessionByMAC(info.ClientMAC)
+	if !active {
+		last, ok := s.store.LastSessionByMAC(info.ClientMAC)
+		if !ok || last.Ended == 0 || now-last.Ended >= lastCardWindowSec {
+			s.renderForm(w, st, info, s.issueTicket(info), "")
+			return
+		}
+		c, hasCard := s.store.Card(last.Code)
+		p, hasProf := s.store.Profile(c.ProfileID)
+		if !hasCard || !hasProf {
+			s.renderForm(w, st, info, s.issueTicket(info), "")
+			return
+		}
+		switch cardStatus(c, p, now) {
+		case "used", "expired":
+			s.cardDone(w, st, info)
+			return
+		case "disabled":
+			s.renderForm(w, st, info, s.issueTicket(info), "الكارت متوقف — كلّم صاحب الشبكة")
+			return
+		}
+		ns, err := s.resumeCard(info, last)
+		if err != nil {
+			// مثلاً الكارت مفتوح على جهاز تاني: صفحة الدخول بالسبب
+			s.renderForm(w, st, info, s.issueTicket(info), err.Error())
+			return
+		}
+		sess = ns
+	}
+	lim, live := s.reauthLimits(sess, sess.Code)
+	if !live {
+		s.cardDone(w, st, info)
+		return
+	}
+	if landing := statusLandingURL(info, continueURL(info)); landing != "" {
+		if authURL := ndsAuthURL(info, s.rhid(info.HID), landing, lim.custom); authURL != "" {
+			log.Printf("«كمل» %s (كارت %s) — بنأكد بالباقي", info.ClientMAC, sess.Code)
+			s.renderConnecting(w, st, info, authURL)
+			return
+		}
+	}
+	// إصدارات openNDS اللي مش بتقبل التحويل: ndsctl
+	if err := s.nds.Auth(sess.MAC, lim.sessionMin(), sess.RateUp, sess.RateDown,
+		lim.upKB, lim.dnKB, lim.custom); err != nil {
+		log.Printf("«كمل» %s عبر ndsctl: %v", info.ClientMAC, err)
+		s.resumeStale(w, st, info)
+		return
+	}
+	log.Printf("«كمل» %s (كارت %s) عبر ndsctl", info.ClientMAC, sess.Code)
+	s.statusPage(w, st, info, sess, sess.Code, "انت متصل ✓ — الكارت "+sess.Code,
+		toneOK, s.continueBtn(continueURL(info)))
+}
+
+// resumeStale: نرجّع صفحة المتبقي بزر «كمل» جديد بدل صفحة خطأ.
+func (s *Server) resumeStale(w http.ResponseWriter, st Settings, info fasInfo) {
+	if sess, ok := s.store.ActiveSessionByMAC(info.ClientMAC); ok {
+		s.resumePage(w, st, info, sess, sess.Code)
+		return
+	}
+	if last, ok := s.store.LastSessionByMAC(info.ClientMAC); ok && last.Ended > 0 {
+		s.resumePage(w, st, info, nil, last.Code)
+		return
+	}
+	s.renderForm(w, st, info, s.issueTicket(info), "")
 }
 
 // lastCardWindowSec: قد إيه بعد ما تقفل الجلسة نفضل نوري صاحبها المتبقي بدل

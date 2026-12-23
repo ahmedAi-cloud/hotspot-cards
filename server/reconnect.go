@@ -182,6 +182,11 @@ func (s *Server) reauthPending(now int64, clients map[string]ndsClient) {
 	}
 	s.pendingMu.Lock()
 	defer s.pendingMu.Unlock()
+	for mac, seen := range s.portalSeen {
+		if now-seen > int64(reconnectForget.Seconds()) {
+			delete(s.portalSeen, mac)
+		}
+	}
 	for mac, t := range s.pending {
 		if now-t > int64(reconnectForget.Seconds()) {
 			delete(s.pending, mac)
@@ -202,6 +207,11 @@ func (s *Server) reauthPending(now int64, clients map[string]ndsClient) {
 		}
 		if now-t < int64(reconnectSilentAfter.Seconds()) {
 			continue // لسه في وقت إنه يفتح صفحة المتبقي بنفسه
+		}
+		if seen, ok := s.portalSeen[mac]; ok && seen >= t {
+			// فتح صفحة المتبقي بنفسه: هو اللي هيضغط «كمل». التأكيد من وراه
+			// كان بيخلّي التليفون يقفل الصفحة وهو بيقرا رصيده.
+			continue
 		}
 		lim, live := s.reauthLimits(sess, sess.Code)
 		if !live {

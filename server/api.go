@@ -41,8 +41,11 @@ type Server struct {
 	present   func(string) (bool, error)
 	pendingMu sync.Mutex
 	pending   map[string]int64 // MAC -> وقت ما قفلناه عشان يرجع على البوابة
-	absentMu  sync.Mutex
-	absent    map[string]int64 // MAC -> وقت ما طلع من جدول البريج (مللي ثانية)
+	// MAC -> آخر مرة فتح صفحة المتبقي بنفسه (فيه متصفح): ده مستني يضغط «كمل»،
+	// فـreauthPending مايأكدهوش لوحده. نفس قفل pendingMu.
+	portalSeen map[string]int64
+	absentMu   sync.Mutex
+	absent     map[string]int64 // MAC -> وقت ما طلع من جدول البريج (مللي ثانية)
 
 	ticketsMu sync.Mutex
 	tickets   map[string]*fasTicket

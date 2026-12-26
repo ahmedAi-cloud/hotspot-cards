@@ -2621,7 +2621,7 @@ class _VouchersScreenState extends State<VouchersScreen> {
   }
 
   /// عنوان الراوتر اللي في إعدادات التطبيق — منه بنبني رابط الـQR
-  /// (http://<العنوان>/c/<الكود>، البورت 80 لأن openNDS هو اللي بيحوّله للبوابة).
+  /// (http://<العنوان>:2080/c/<الكود>، بورت البوابة: openNDS مابيحوّلش عنوان الراوتر).
   String? get _qrHost {
     try {
       var b = widget.api.base.trim();

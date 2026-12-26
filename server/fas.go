@@ -213,6 +213,7 @@ func noStore(h http.HandlerFunc) http.HandlerFunc {
 func (s *Server) routesFAS(m *http.ServeMux) {
 	m.HandleFunc("GET /{$}", noStore(s.handleFASGet))
 	m.HandleFunc("GET /fas", noStore(s.handleFASGet))
+	m.HandleFunc("GET /c/{code}", noStore(s.handleQRScan))
 	m.HandleFunc("POST /login", noStore(s.handleFASLogin))
 	m.HandleFunc("POST /resume", noStore(s.handleFASResume))
 	m.HandleFunc("GET /status", noStore(s.handleFASStatus))
@@ -402,6 +403,32 @@ func (s *Server) handleFASGet(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_, _ = w.Write([]byte(page))
+}
+
+// handleQRScan: GET /c/CODE — الـQR المطبوع بيفتح البوابة على طول (بورت FAS).
+// openNDS مابيحوّلش الروابط اللي عنوانها عنوان الراوتر نفسه (بيرد 404)، فالـQR
+// على بورت 80 مابيوصلش هنا. بنجيب الجهاز من جدول الجيران ونبني نفس البلوب
+// الخام اللي /fas بيفهمه، والرابط الأصلي فيه الكود، ونكمّل من نفس الصفحة.
+func (s *Server) handleQRScan(w http.ResponseWriter, r *http.Request) {
+	origin := "http://" + r.Host + r.URL.Path
+	code := qrCodeFromURL(origin)
+	ip, mac := remoteHost(r.RemoteAddr), ""
+	if s.neigh != nil && ip != "" {
+		if m, err := s.neigh(ip); err == nil {
+			mac = m
+		}
+	}
+	if code == "" || mac == "" {
+		http.Redirect(w, r, "/fas", http.StatusFound)
+		return
+	}
+	// متصل فعلاً وكارته شغال: صفحة رصيده، مش «كمل»
+	if sess, ok := s.store.ActiveSessionByMAC(mac); ok && sess.ReconnectAt == 0 && !s.newCardScan(code, sess.Code) {
+		http.Redirect(w, r, "/status", http.StatusFound)
+		return
+	}
+	raw := formRaw(fasInfo{ClientIP: ip, ClientMAC: mac}) + ", originurl=http://" + r.Host + "/c/" + code
+	http.Redirect(w, r, "/fas?fas="+url.QueryEscape(raw), http.StatusFound)
 }
 
 // newCardScan: الجهاز كان على كارت خلصان ومسح QR كارت تاني — بنعدّي صفحة

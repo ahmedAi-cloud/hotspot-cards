@@ -7,7 +7,7 @@ import 'package:pdf/widgets.dart' as pw;
 /// الكارت فيه: الكود + الحجم + السعر. من غير سرعة.
 /// template: 1 مرتب / 2 شريط الحجم / 3 بسيط (الافتراضي).
 ///
-/// QR (اختياري): بيشاور على http://<عنوان الراوتر>/c/<الكود>. العميل بيمسحه وهو
+/// QR (اختياري): بيشاور على http://<عنوان الراوتر>:2080/c/<الكود>. العميل بيمسحه وهو
 /// متوصل بالواي فاي وقبل ما يسجل، openNDS بيحوّله لصفحة الدخول، والكود بيوصل
 /// في الرابط الأصلي (originurl) فبيتكتب في الخانة لوحده.
 ///
@@ -37,7 +37,7 @@ Future<List<int>> buildCardsPdf({
 
   pw.Widget qr(String code) => pw.BarcodeWidget(
         barcode: pw.Barcode.qrCode(errorCorrectLevel: pw.BarcodeQRCorrectionLevel.medium),
-        data: 'http://$host/c/$code',
+        data: 'http://$host:2080/c/$code',
         width: qrSize,
         height: qrSize,
         drawText: false,

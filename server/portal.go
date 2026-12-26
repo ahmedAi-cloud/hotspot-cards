@@ -435,6 +435,22 @@ const (
 	toneNote = "note" // معلومة عادية
 )
 
+// btnStyle: شكل الزرار الأساسي (.btn) زي portalCSS.
+const btnStyle = `<style>.btn{display:block;width:100%;min-height:52px;margin-top:14px;padding:0 12px;border:0;border-radius:14px;` +
+	`color:#fff;font:bold 16.5px/52px Tahoma,Arial,sans-serif;text-align:center;cursor:pointer;-webkit-appearance:none;appearance:none;` +
+	`background:linear-gradient(100deg,#ff334b,#bd0028 75%,#8e001e);box-shadow:0 10px 24px rgba(255,20,55,.3)}` +
+	`.btn:active{transform:scale(.98)}</style>`
+
+// withBtnStyle: زراير {{extra}} («كمل»، «إدخال كارت جديد») بنحطها إحنا في
+// التصميم المخصص، والتصميم ممكن مايكونش فيه لون .btn فتطلع بشكل المتصفح.
+// الستايل بيتحط أول الـhead، فأي .btn في التصميم نفسه بيغلبه.
+func withBtnStyle(page string) string {
+	if !strings.Contains(page, `class="btn"`) {
+		return page
+	}
+	return strings.Replace(page, "<head>", "<head>"+btnStyle, 1)
+}
+
 func (s *Server) portalStatus(st Settings, info fasInfo, sess *Session, c *Card, p *Profile, msg, tone, extra string) string {
 	now := time.Now().Unix()
 	usage := usageHTML(c, p, sess, now)
@@ -457,7 +473,7 @@ func (s *Server) portalStatus(st Settings, info fasInfo, sess *Session, c *Card,
 		vars["msg"] = `<div class="` + cls + `">` + html.EscapeString(msg) + `</div>`
 	}
 	if tpl := strings.TrimSpace(st.PortalStatus); tpl != "" {
-		return fillTemplate(tpl, vars)
+		return withBtnStyle(fillTemplate(tpl, vars))
 	}
 	var b strings.Builder
 	b.WriteString(portalHead(st.NetName))

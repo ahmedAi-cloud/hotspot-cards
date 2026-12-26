@@ -355,7 +355,8 @@ func (s *Server) handleFASGet(w http.ResponseWriter, r *http.Request) {
 	}
 	// ?login=1 معناها: صاحب الجهاز عايز فورم الدخول نفسه (يدخل بكارت تاني).
 	forceForm := r.URL.Query().Get("login") != ""
-	if sess, ok := s.store.ActiveSessionByMAC(info.ClientMAC); ok && !forceForm {
+	qr := qrCodeFromURL(info.OriginURL)
+	if sess, ok := s.store.ActiveSessionByMAC(info.ClientMAC); ok && !forceForm && !s.newCardScan(qr, sess.Code) {
 		if info.Raw == "" {
 			// زيارة يدوية للعنوان (العميل كتبه بنفسه): نوريه استهلاكه
 			// بدل ما نطلّعله فورم دخول وهو أصلاً متصل.
@@ -377,7 +378,7 @@ func (s *Server) handleFASGet(w http.ResponseWriter, r *http.Request) {
 	// «كمل» — الضغط عليه هو اللي بيرجّعه على نفس الكارت من غير كود (/resume).
 	if !forceForm {
 		if last, ok := s.store.LastSessionByMAC(info.ClientMAC); ok && last.Ended > 0 &&
-			time.Now().Unix()-last.Ended < lastCardWindowSec {
+			time.Now().Unix()-last.Ended < lastCardWindowSec && !s.newCardScan(qr, last.Code) {
 			now := time.Now().Unix()
 			c, hasCard := s.store.Card(last.Code)
 			p, hasProf := s.store.Profile(c.ProfileID)
@@ -397,10 +398,29 @@ func (s *Server) handleFASGet(w http.ResponseWriter, r *http.Request) {
 	}
 	page := s.portalLogin(st, info, s.issueTicket(info), "")
 	if !forceForm {
-		page = autoSubmitQR(page, qrCodeFromURL(info.OriginURL))
+		page = autoSubmitQR(page, qr)
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_, _ = w.Write([]byte(page))
+}
+
+// newCardScan: الجهاز كان على كارت خلصان ومسح QR كارت تاني — بنعدّي صفحة
+// الكارت القديم ونروح لفورم الدخول، والـQR بيتبعت لوحده. لو القديم لسه فيه
+// رصيد (أو متوقف) صفحته بتفضل زي ما هي، عشان مايسيبش رصيده من غير ما يعرف.
+func (s *Server) newCardScan(qr, oldCode string) bool {
+	if qr == "" || normalizeCode(qr) == normalizeCode(oldCode) {
+		return false
+	}
+	c, ok := s.store.Card(oldCode)
+	if !ok {
+		return false
+	}
+	p, ok := s.store.Profile(c.ProfileID)
+	if !ok {
+		return false
+	}
+	status := cardStatus(c, p, time.Now().Unix())
+	return status == "used" || status == "expired"
 }
 
 func (s *Server) renderBlocked(w http.ResponseWriter, st Settings) {
@@ -589,6 +609,9 @@ func (s *Server) reauthLimits(sess *Session, code string) (reauth, bool) {
 	p, ok := s.store.Profile(c.ProfileID)
 	if !ok {
 		return reauth{}, false
+	}
+	if cardStatus(c, p, time.Now().Unix()) == "expired" {
+		return reauth{}, false // أيامه خلصت حتى لو لسه فيه ميجات
 	}
 	leftB := remainBytes(c, p) // -1 = بدون حد
 	leftS := remainSec(c, p)   // -1 = بدون حد

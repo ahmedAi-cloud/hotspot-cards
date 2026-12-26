@@ -395,8 +395,12 @@ func (s *Server) handleFASGet(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	tid := s.issueTicket(info)
-	s.renderForm(w, st, info, tid, "")
+	page := s.portalLogin(st, info, s.issueTicket(info), "")
+	if !forceForm {
+		page = autoSubmitQR(page, qrCodeFromURL(info.OriginURL))
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = w.Write([]byte(page))
 }
 
 func (s *Server) renderBlocked(w http.ResponseWriter, st Settings) {

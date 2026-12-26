@@ -336,6 +336,26 @@ func prefillInput(page, code string) string {
 	return page + js
 }
 
+// autoSubmitQR: الكود جاي من الـQR، فبنضغط زرار «اتصل» بدل العميل: نفس الفورم
+// ونفس /login. بيتنادى من أول فتح للصفحة بس (handleFASGet) — مش من صفحة فيها
+// خطأ ولا من ?login=1. sessionStorage بيمنع التكرار لو العميل عمل رجوع أو
+// تحديث. بنستنى pageshow لأن سكربت الصفحة بيرجّع الزرار لحالته الأصلية عنده.
+func autoSubmitQR(page, code string) string {
+	if code == "" {
+		return page
+	}
+	js := `<script>(function(){var v="` + code + `",done=false;window.addEventListener('pageshow',function(ev){` +
+		`if(done||ev.persisted)return;done=true;setTimeout(function(){` +
+		`var i=document.querySelector('input[name="code"]'),f=i&&i.form;if(!f||i.value!==v)return;` +
+		`try{var k='qrsent:'+v;if(sessionStorage.getItem(k))return;sessionStorage.setItem(k,'1');}catch(e){}` +
+		`var b=f.querySelector('button[type="submit"],input[type="submit"]');if(b){b.click();}else{f.submit();}` +
+		`},0);});})();</script>`
+	if i := strings.LastIndex(page, "</body>"); i >= 0 {
+		return page[:i] + js + page[i:]
+	}
+	return page + js
+}
+
 // portalURL: عنوان صفحة الحالة اللي العميل يحفظه (لو عارفين الهوست).
 func portalURL(host string) string {
 	host = strings.TrimSpace(host)

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -21,6 +23,7 @@ func TestQRScanOpensPortal(t *testing.T) {
 	}
 	mux := http.NewServeMux()
 	s.routesFAS(mux)
+	const base = "http://192.168.50.1:2080"
 	get := func(u, from string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest("GET", u, nil)
 		req.Host = "192.168.50.1:2080"
@@ -32,7 +35,7 @@ func TestQRScanOpensPortal(t *testing.T) {
 	code := normalizeCode(oneDeviceCard(t, s))
 
 	loc := get("/c/"+code, ip).Header().Get("Location")
-	if !strings.HasPrefix(loc, "/fas?fas=") {
+	if !strings.HasPrefix(loc, base+"/fas?fas=") {
 		t.Fatalf("الـQR ماحوّلش للبوابة: %q", loc)
 	}
 	page := get(loc, ip).Body.String()
@@ -48,7 +51,7 @@ func TestQRScanOpensPortal(t *testing.T) {
 	}
 
 	// متصل ومسح تاني: صفحة رصيده. ولو اتقفل لصفحة المتبقي: «كمل».
-	if l := get("/c/"+code, ip).Header().Get("Location"); l != "/status" {
+	if l := get("/c/"+code, ip).Header().Get("Location"); l != base+"/status" {
 		t.Fatalf("متصل ومسح: %q", l)
 	}
 	sess, _ := s.store.ActiveSessionByMAC(mac)
@@ -56,10 +59,49 @@ func TestQRScanOpensPortal(t *testing.T) {
 	assertResumePage(t, get(get("/c/"+code, ip).Header().Get("Location"), ip).Body.String())
 
 	// كود مش سليم أو جهاز مش معروف: صفحة الدخول العادية
-	if l := get("/c/ab-cd", ip).Header().Get("Location"); l != "/fas" {
+	if l := get("/c/ab-cd", ip).Header().Get("Location"); l != base+"/fas" {
 		t.Fatalf("كود غلط: %q", l)
 	}
-	if l := get("/c/"+code, "10.0.14.99").Header().Get("Location"); l != "/fas" {
+	if l := get("/c/"+code, "10.0.14.99").Header().Get("Location"); l != base+"/fas" {
 		t.Fatalf("جهاز مش معروف: %q", l)
+	}
+}
+
+// الكروت القديمة: الـQR من غير بورت. التحويل لازم يبقى لبورت البوابة.
+func TestQRScanOldLinkGoesToPortalPort(t *testing.T) {
+	s := testServer(t)
+	s.neigh = func(string) (string, error) { return "AA:BB:CC:00:14:02", nil }
+	addr := &net.TCPAddr{IP: net.IPv4(192, 168, 50, 1), Port: 2080}
+	req := httptest.NewRequest("GET", "/c/12345678", nil)
+	req = req.WithContext(context.WithValue(req.Context(), http.LocalAddrContextKey, net.Addr(addr)))
+	req.Host = "192.168.50.1"
+	req.RemoteAddr = "10.0.14.2:5555"
+	rec := httptest.NewRecorder()
+	s.handleQRScan(rec, req)
+	if l := rec.Header().Get("Location"); !strings.HasPrefix(l, "http://192.168.50.1:2080/fas?fas=") {
+		t.Fatalf("فضل على بورت 80: %q", l)
+	}
+}
+
+// جهاز كان على كارت واتمسح من عندنا: فتح الصفحة و«كمل» بيوصلوا لفورم الدخول
+// (كانوا بيوقّعوا الصفحة ويطلع للعميل بيضا).
+func TestDeletedCardShowsLoginForm(t *testing.T) {
+	const mac, ip = "AA:BB:CC:00:14:03", "10.0.14.3"
+	s := testServer(t)
+	code := oneDeviceCard(t, s)
+	sess := mustLogin(t, s, code, mac, ip, time.Now().Unix())
+	s.store.CloseSession(sess.ID, time.Now().Unix())
+	plain := fasBlob(mac, ip, "hidD", "http://example.com/")
+	before := fasGetPage(t, s, plain, ip)
+	assertResumePage(t, before)
+	if err := s.store.DeleteCard(code); err != nil {
+		t.Fatal(err)
+	}
+	if out := pressKml(t, s, plain, ip, before); !strings.Contains(out, `name="code"`) {
+		t.Fatal("«كمل» على كارت ممسوح مش بيوري فورم الدخول")
+	}
+	page := fasGetPage(t, s, fasBlob(mac, ip, "hidD", "http://192.168.50.1:2080/c/12345678"), ip)
+	if !strings.Contains(page, `name="code"`) || !strings.Contains(page, autoSubmitMark) {
+		t.Fatal("QR كارت جديد بعد كارت ممسوح مابيتبعتش")
 	}
 }

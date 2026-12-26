@@ -380,21 +380,17 @@ func (s *Server) handleFASGet(w http.ResponseWriter, r *http.Request) {
 	if !forceForm {
 		if last, ok := s.store.LastSessionByMAC(info.ClientMAC); ok && last.Ended > 0 &&
 			time.Now().Unix()-last.Ended < lastCardWindowSec && !s.newCardScan(qr, last.Code) {
-			now := time.Now().Unix()
-			c, hasCard := s.store.Card(last.Code)
-			p, hasProf := s.store.Profile(c.ProfileID)
-			if !hasCard || !hasProf {
-				s.renderForm(w, st, info, s.issueTicket(info), "")
+			// كارت اتمسح من عندنا: مفيش صفحة نوريها، فورم الدخول تحت
+			if c, p, ok := s.cardProfile(last.Code); ok {
+				switch cardStatus(c, p, time.Now().Unix()) {
+				case "used", "expired", "disabled":
+					// مفيش رصيد نأكده: صفحة المتبقي بصفر وزر إدخال كارت
+					s.lastCardPage(w, st, info, last)
+					return
+				}
+				s.resumePage(w, st, info, nil, last.Code)
 				return
 			}
-			switch cardStatus(c, p, now) {
-			case "used", "expired", "disabled":
-				// مفيش رصيد نأكده: صفحة المتبقي بصفر وزر إدخال كارت
-				s.lastCardPage(w, st, info, last)
-				return
-			}
-			s.resumePage(w, st, info, nil, last.Code)
-			return
 		}
 	}
 	page := s.portalLogin(st, info, s.issueTicket(info), "")
@@ -405,13 +401,29 @@ func (s *Server) handleFASGet(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte(page))
 }
 
+// cardProfile: الكارت وبروفايله، أو false لو واحد فيهم اتمسح. Card بترجع nil
+// للكارت الممسوح، فقراية ProfileID منه من غير فحص كانت بتوقّع الصفحة.
+func (s *Server) cardProfile(code string) (*Card, Profile, bool) {
+	c, ok := s.store.Card(code)
+	if !ok {
+		return nil, Profile{}, false
+	}
+	p, ok := s.store.Profile(c.ProfileID)
+	return c, p, ok
+}
+
 // handleQRScan: GET /c/CODE — الـQR المطبوع بيفتح البوابة على طول (بورت FAS).
 // openNDS مابيحوّلش الروابط اللي عنوانها عنوان الراوتر نفسه (بيرد 404)، فالـQR
 // على بورت 80 مابيوصلش هنا. بنجيب الجهاز من جدول الجيران ونبني نفس البلوب
 // الخام اللي /fas بيفهمه، والرابط الأصلي فيه الكود، ونكمّل من نفس الصفحة.
 func (s *Server) handleQRScan(w http.ResponseWriter, r *http.Request) {
-	origin := "http://" + r.Host + r.URL.Path
-	code := qrCodeFromURL(origin)
+	code := qrCodeFromURL("http://" + r.Host + r.URL.Path)
+	// التحويل دايمًا لبورت البوابة نفسه: الكروت القديمة الـQR فيها من غير بورت،
+	// ولو كمّلنا على 80 الصفحات اللي بعد الدخول هتروح لصفحة الراوتر.
+	base := "http://" + r.Host
+	if a, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr); ok {
+		base = "http://" + a.String()
+	}
 	ip, mac := remoteHost(r.RemoteAddr), ""
 	if s.neigh != nil && ip != "" {
 		if m, err := s.neigh(ip); err == nil {
@@ -419,16 +431,16 @@ func (s *Server) handleQRScan(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if code == "" || mac == "" {
-		http.Redirect(w, r, "/fas", http.StatusFound)
+		http.Redirect(w, r, base+"/fas", http.StatusFound)
 		return
 	}
 	// متصل فعلاً وكارته شغال: صفحة رصيده، مش «كمل»
 	if sess, ok := s.store.ActiveSessionByMAC(mac); ok && sess.ReconnectAt == 0 && !s.newCardScan(code, sess.Code) {
-		http.Redirect(w, r, "/status", http.StatusFound)
+		http.Redirect(w, r, base+"/status", http.StatusFound)
 		return
 	}
-	raw := formRaw(fasInfo{ClientIP: ip, ClientMAC: mac}) + ", originurl=http://" + r.Host + "/c/" + code
-	http.Redirect(w, r, "/fas?fas="+url.QueryEscape(raw), http.StatusFound)
+	raw := formRaw(fasInfo{ClientIP: ip, ClientMAC: mac}) + ", originurl=" + base + "/c/" + code
+	http.Redirect(w, r, base+"/fas?fas="+url.QueryEscape(raw), http.StatusFound)
 }
 
 // newCardScan: الجهاز كان على كارت خلصان ومسح QR كارت تاني — بنعدّي صفحة
@@ -438,11 +450,7 @@ func (s *Server) newCardScan(qr, oldCode string) bool {
 	if qr == "" || normalizeCode(qr) == normalizeCode(oldCode) {
 		return false
 	}
-	c, ok := s.store.Card(oldCode)
-	if !ok {
-		return false
-	}
-	p, ok := s.store.Profile(c.ProfileID)
+	c, p, ok := s.cardProfile(oldCode)
 	if !ok {
 		return false
 	}
@@ -843,9 +851,8 @@ func (s *Server) handleFASResume(w http.ResponseWriter, r *http.Request) {
 			s.renderForm(w, st, info, s.issueTicket(info), "")
 			return
 		}
-		c, hasCard := s.store.Card(last.Code)
-		p, hasProf := s.store.Profile(c.ProfileID)
-		if !hasCard || !hasProf {
+		c, p, ok := s.cardProfile(last.Code)
+		if !ok {
 			s.renderForm(w, st, info, s.issueTicket(info), "")
 			return
 		}

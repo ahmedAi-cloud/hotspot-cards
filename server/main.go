@@ -95,7 +95,7 @@ func main() {
 		log.Printf("قاعدة البيانات اترجعت من النسخة الاحتياطية (.bak)")
 	}
 
-	nds := &NDS{Path: *ndsctl}
+	nds := &NDS{Path: *ndsctl, Dump: "/tmp/hotspotd-clients.json"}
 
 	srv := &Server{store: store, nds: nds, token: *token, version: version, live: newLiveMeter()}
 	if *neighMode != "off" {

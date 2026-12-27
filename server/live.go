@@ -22,6 +22,7 @@ type liveSample struct {
 type liveRate struct {
 	down, up int64 // بايت/ثانية بعد التنعيم
 	ts       int64 // وقت آخر تحديث
+	ttl      int64 // الرقم بيفضل صالح قد إيه (ثواني)
 }
 
 type liveMeter struct {
@@ -51,8 +52,8 @@ func (l *liveMeter) update(clients map[string]ndsClient, now int64) {
 	for mac, c := range clients {
 		m := strings.ToUpper(mac)
 		present[m] = true
-		in := atoiSafe(c.Download)
-		out := atoiSafe(c.Upload)
+		in := atoiSafe(c.Download) * 1024 // openNDS بيقول العدّادات بالكيلوبايت
+		out := atoiSafe(c.Upload) * 1024
 		prev, ok := l.prev[m]
 		if ok && now > prev.ts && in >= prev.in && out >= prev.out {
 			dt := float64(now - prev.ts)
@@ -66,6 +67,7 @@ func (l *liveMeter) update(clients map[string]ndsClient, now int64) {
 				r.up = int64(0.4*dUp + 0.6*float64(r.up))
 			}
 			r.ts = now
+			r.ttl = max(5, 3*(now-prev.ts)) // العيّنات بتبعد لما العملاء يكتروا
 			l.rates[m] = r
 		}
 		l.prev[m] = liveSample{in: in, out: out, ts: now}
@@ -87,7 +89,7 @@ func (l *liveMeter) speeds(mac string, now int64) (down, up int64) {
 	if !ok {
 		return 0, 0
 	}
-	if now-r.ts > 5 {
+	if now-r.ts > r.ttl {
 		return 0, 0
 	}
 	return r.down, r.up
@@ -132,7 +134,9 @@ func (s *Server) liveLoop(every time.Duration) {
 		every = time.Second
 	}
 	for {
+		start := time.Now()
 		s.sampleLive()
-		time.Sleep(every)
+		// بنريّح openNDS قد ما العيّنة خدت، عشان القطع والتوثيق يلاقوا مكان.
+		time.Sleep(max(every, time.Since(start)))
 	}
 }

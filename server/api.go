@@ -275,7 +275,7 @@ func (s *Server) routesAPI(m *http.ServeMux) {
 }
 
 func (s *Server) handlePing(w http.ResponseWriter, r *http.Request) {
-	_, err := s.nds.Clients()
+	err := s.nds.Healthy()
 	ndsOK := err == nil
 	msg := ""
 	if err != nil {

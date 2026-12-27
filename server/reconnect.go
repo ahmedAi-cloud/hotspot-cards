@@ -180,8 +180,14 @@ func (s *Server) reauthPending(now int64, clients map[string]ndsClient) {
 	for mac, c := range clients {
 		byMAC[upperMAC(mac)] = c
 	}
+	type todo struct {
+		mac  string
+		cut  int64
+		sess *Session
+		lim  reauth
+	}
+	var due []todo
 	s.pendingMu.Lock()
-	defer s.pendingMu.Unlock()
 	for mac, seen := range s.portalSeen {
 		if now-seen > int64(reconnectForget.Seconds()) {
 			delete(s.portalSeen, mac)
@@ -218,14 +224,28 @@ func (s *Server) reauthPending(now int64, clients map[string]ndsClient) {
 			delete(s.pending, mac) // الكارت خلص: مفيش إعادة تأكيد
 			continue
 		}
-		if err := s.nds.Auth(sess.MAC, lim.sessionMin(), sess.RateUp, sess.RateDown,
-			lim.upKB, lim.dnKB, lim.custom); err != nil {
-			log.Printf("إعادة تأكيد %s (من غير متصفح): %v", mac, err)
+		due = append(due, todo{mac, t, sess, lim})
+	}
+	s.pendingMu.Unlock()
+
+	// النداء على openNDS بره القفل: بياخد ثواني، وفتح صفحة البوابة محتاج نفس القفل
+	for _, d := range due {
+		s.pendingMu.Lock()
+		seen := s.portalSeen[d.mac] >= d.cut // فتح الصفحة واحنا مستنيين دورنا
+		s.pendingMu.Unlock()
+		if seen {
 			continue
 		}
-		s.store.ClearReconnect(sess.ID)
-		delete(s.pending, mac)
-		log.Printf("رجعت %s من غير متصفح — أكدتها بالباقي (كارت %s)", mac, sess.Code)
+		if err := s.nds.Auth(d.sess.MAC, d.lim.sessionMin(), d.sess.RateUp, d.sess.RateDown,
+			d.lim.upKB, d.lim.dnKB, d.lim.custom); err != nil {
+			log.Printf("إعادة تأكيد %s (من غير متصفح): %v", d.mac, err)
+			continue
+		}
+		s.store.ClearReconnect(d.sess.ID)
+		s.pendingMu.Lock()
+		delete(s.pending, d.mac)
+		s.pendingMu.Unlock()
+		log.Printf("رجعت %s من غير متصفح — أكدتها بالباقي (كارت %s)", d.mac, d.sess.Code)
 	}
 }
 

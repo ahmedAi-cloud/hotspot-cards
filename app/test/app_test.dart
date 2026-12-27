@@ -52,45 +52,14 @@ void main() {
     final font = pw.Font.ttf(await rootBundle.load('assets/fonts/NotoSansArabic-Regular.ttf'));
     final codes = List.generate(
         40, (i) => 'AB${i.toString().padLeft(2, '0')}-CD${i.toString().padLeft(2, '0')}');
-    for (final t in [1, 2, 3]) {
-      final bytes = await buildCardsPdf(
-          codes: codes, arabic: font, sizeLabel: '2 جيجا', priceLabel: '30 جنيه', template: t);
-      expect(bytes.length, greaterThan(1000));
-      expect(String.fromCharCodes(bytes.sublist(0, 4)), '%PDF');
-    }
-    final noPrice = await buildCardsPdf(
-        codes: codes, arabic: font, sizeLabel: '2 جيجا', priceLabel: '', template: 3);
+    final bytes = await buildCardsPdf(
+        codes: codes, arabic: font, sizeLabel: '2 جيجا', priceLabel: '30 جنيه');
+    expect(bytes.length, greaterThan(1000));
+    expect(String.fromCharCodes(bytes.sublist(0, 4)), '%PDF');
+    final noPrice =
+        await buildCardsPdf(codes: codes, arabic: font, sizeLabel: '2 جيجا', priceLabel: '');
     expect(noPrice.length, greaterThan(1000));
-  });
-
-  test('pdf sheet draws a QR per card when a portal host is given', () async {
-    TestWidgetsFlutterBinding.ensureInitialized();
-    final font = pw.Font.ttf(await rootBundle.load('assets/fonts/NotoSansArabic-Regular.ttf'));
-    final codes = List.generate(40, (i) => '123456${i.toString().padLeft(2, '0')}');
-    for (final t in [1, 2, 3]) {
-      final plain = await buildCardsPdf(
-          codes: codes, arabic: font, sizeLabel: '2 جيجا', priceLabel: '30 جنيه', template: t);
-      final withQr = await buildCardsPdf(
-          codes: codes,
-          arabic: font,
-          sizeLabel: '2 جيجا',
-          priceLabel: '30 جنيه',
-          template: t,
-          portalHost: '192.168.1.1');
-      expect(String.fromCharCodes(withQr.sublist(0, 4)), '%PDF');
-      expect(withQr.length, greaterThan(plain.length));
-      // مفيش عنوان = مفيش QR حتى لو الطلب شغال
-      final noHost = await buildCardsPdf(
-          codes: codes, arabic: font, template: t, portalHost: '', showQr: true);
-      expect(noHost.length, lessThan(withQr.length));
-    }
-  });
-
-  test('settings keep the chosen card template', () {
-    const s = HotspotSettings(netName: 'ن', phone: '1', note: 'x', cardTemplate: 2);
-    expect(HotspotSettings.fromJson(s.toJson()).cardTemplate, 2);
-    expect(const HotspotSettings().cardTemplate, 3);
-    expect(HotspotSettings.fromJson({'card_template': 9}).cardTemplate, 3);
+    expect(noPrice.length, lessThan(bytes.length));
   });
 
   test('settings round-trip exec_disabled (was always reset to false)', () {

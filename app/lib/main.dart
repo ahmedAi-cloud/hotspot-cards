@@ -2550,9 +2550,6 @@ class _VouchersScreenState extends State<VouchersScreen> {
   List<String> _lastCodes = [];
   String _lastBatch = '';
   String? _lastFile;
-  int _template = 3;
-  bool _qr = true;
-  HotspotSettings _saved = const HotspotSettings();
 
   @override
   void initState() {
@@ -2563,12 +2560,9 @@ class _VouchersScreenState extends State<VouchersScreen> {
   Future<void> _loadProfiles() async {
     try {
       final p = await widget.api.profiles();
-      final st = await widget.api.getSettings();
       if (!mounted) return;
       setState(() {
         _profiles = p;
-        _saved = st;
-        _template = st.cardTemplate;
         // لو البروفايل المختار اتحذف (أو أول تحميل)، رجّع الاختيار لأول بروفايل متاح
         // بدل ما يفضل مؤشر على بروفايل مش موجود (كان بيكسر الـ DropdownButton).
         final stillExists = _profileId != null && p.any((e) => e.profile.id == _profileId);
@@ -2578,23 +2572,6 @@ class _VouchersScreenState extends State<VouchersScreen> {
       });
     } catch (e) {
       widget.toast(e.toString(), error: true);
-    }
-  }
-
-  Future<void> _setTemplate(int t) async {
-    setState(() => _template = t);
-    final next = HotspotSettings(
-      netName: _saved.netName,
-      phone: _saved.phone,
-      note: _saved.note,
-      cardTemplate: t,
-      execDisabled: _saved.execDisabled,
-    );
-    try {
-      await widget.api.saveSettings(next);
-      if (mounted) setState(() => _saved = next);
-    } catch (e) {
-      widget.toast('مش قادر أحفظ الشكل: $e', error: true);
     }
   }
 
@@ -2618,20 +2595,6 @@ class _VouchersScreenState extends State<VouchersScreen> {
       if (e.profile.id == _profileId) return e.profile;
     }
     return _profiles.isEmpty ? null : _profiles.first.profile;
-  }
-
-  /// عنوان الراوتر اللي في إعدادات التطبيق — منه بنبني رابط الـQR
-  /// (http://<العنوان>:2080/c/<الكود>، بورت البوابة: openNDS مابيحوّلش عنوان الراوتر).
-  String? get _qrHost {
-    try {
-      var b = widget.api.base.trim();
-      if (b.isEmpty) return null;
-      if (!b.startsWith('http://') && !b.startsWith('https://')) b = 'http://$b';
-      final h = Uri.parse(b).host;
-      return h.isEmpty ? null : h;
-    } catch (_) {
-      return null;
-    }
   }
 
   Future<pw.Font> _arabicFont() async {
@@ -2693,9 +2656,6 @@ class _VouchersScreenState extends State<VouchersScreen> {
         arabic: await _arabicFont(),
         sizeLabel: _sizeLabel,
         priceLabel: _priceLabel,
-        template: _template,
-        portalHost: _qrHost,
-        showQr: _qr,
       );
       final stamp = DateTime.now().millisecondsSinceEpoch;
       final path = '${_saveDir()}${Platform.pathSeparator}cards-$stamp.pdf';
@@ -2823,9 +2783,6 @@ class _VouchersScreenState extends State<VouchersScreen> {
         arabic: await _arabicFont(),
         sizeLabel: size,
         priceLabel: price,
-        template: _template,
-        portalHost: _qrHost,
-        showQr: _qr,
       );
       final stamp = DateTime.now().millisecondsSinceEpoch;
       final path = '${_saveDir()}${Platform.pathSeparator}cards-$stamp.pdf';
@@ -2921,46 +2878,6 @@ class _VouchersScreenState extends State<VouchersScreen> {
                   onChanged: (v) => setState(() => _print = v),
                   title: const Text('اطبع الورقة بعد التوليد', style: TextStyle(fontSize: 13)),
                   contentPadding: EdgeInsets.zero,
-                ),
-                SwitchListTile(
-                  value: _qr && _qrHost != null,
-                  onChanged: _qrHost == null ? null : (v) => setState(() => _qr = v),
-                  title: const Text('QR على الكارت', style: TextStyle(fontSize: 13)),
-                  subtitle: Text(
-                    _qrHost == null
-                        ? 'اكتب عنوان الجهاز الأول عشان الـQR يشتغل'
-                        : 'بيفتح البوابة والكود جاهز · $_qrHost',
-                    style: const TextStyle(fontSize: 11.5, color: Colors.black45),
-                  ),
-                  contentPadding: EdgeInsets.zero,
-                ),
-                const SizedBox(height: 6),
-                const Text('شكل الكارت',
-                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: kDark)),
-                const SizedBox(height: 6),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: [
-                    for (final t in const [1, 2, 3])
-                      ChoiceChip(
-                        label: Text(
-                          t == 1 ? '1: مرتب' : (t == 2 ? '2: شريط الحجم' : '3: بسيط'),
-                          style: const TextStyle(fontSize: 12),
-                        ),
-                        selected: _template == t,
-                        onSelected: (_) => _setTemplate(t),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  _template == 3
-                      ? 'الكود كبير، وتحته سطر فيه الحجم والسعر'
-                      : (_template == 2
-                          ? 'الحجم في شريط فوق، والسعر في مربع تحت'
-                          : 'واي فاي فوق، والسعر يمين والحجم شمال'),
-                  style: const TextStyle(fontSize: 11.5, color: Colors.black45),
                 ),
                 const SizedBox(height: 14),
                 SizedBox(
@@ -3138,46 +3055,6 @@ class _VouchersScreenState extends State<VouchersScreen> {
                         ),
                       ),
                     ]),
-                    const SizedBox(height: 4),
-                    SwitchListTile(
-                      value: _qr && _qrHost != null,
-                      onChanged: _qrHost == null ? null : (v) => setState(() => _qr = v),
-                      title: const Text('QR على الكارت', style: TextStyle(fontSize: 13)),
-                      subtitle: Text(
-                        _qrHost == null
-                            ? 'اكتب عنوان الجهاز الأول عشان الـQR يشتغل'
-                            : 'بيفتح البوابة والكود جاهز · $_qrHost',
-                        style: const TextStyle(fontSize: 11.5, color: Colors.black45),
-                      ),
-                      contentPadding: EdgeInsets.zero,
-                    ),
-                    const SizedBox(height: 10),
-                    const Text('شكل الكارت',
-                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: kDark)),
-                    const SizedBox(height: 6),
-                    Row(children: [
-                      for (final t in const [1, 2, 3]) ...[
-                        ChoiceChip(
-                          label: Text(
-                            t == 1 ? '1: مرتب' : (t == 2 ? '2: شريط الحجم' : '3: بسيط'),
-                            style: const TextStyle(fontSize: 12.5),
-                          ),
-                          selected: _template == t,
-                          onSelected: (_) => _setTemplate(t),
-                        ),
-                        const SizedBox(width: 8),
-                      ],
-                      Expanded(
-                        child: Text(
-                          _template == 3
-                              ? 'الكود كبير، وتحته سطر فيه الحجم والسعر'
-                              : (_template == 2
-                                  ? 'الحجم في شريط فوق، والسعر في مربع تحت'
-                                  : 'واي فاي فوق، والسعر يمين والحجم شمال'),
-                          style: const TextStyle(fontSize: 11.5, color: Colors.black45),
-                        ),
-                      ),
-                    ]),
                     const SizedBox(height: 14),
                     Row(children: [
                       FilledButton.icon(
@@ -3299,7 +3176,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
   final TextEditingController _net = TextEditingController();
   final TextEditingController _phone = TextEditingController();
   final TextEditingController _note = TextEditingController();
-  int _template = 3;
   bool _execDisabled = false;
   late bool _remember = widget.remember;
   bool _busy = false;
@@ -3329,7 +3205,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
         _net.text = s.netName;
         _phone.text = s.phone;
         _note.text = s.note;
-        _template = s.cardTemplate;
         _execDisabled = s.execDisabled;
       });
     } catch (e) {
@@ -3357,7 +3232,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
         netName: _net.text.trim(),
         phone: _phone.text.trim(),
         note: _note.text.trim(),
-        cardTemplate: _template,
         execDisabled: _execDisabled,
       ));
       widget.toast('اتحفظ');

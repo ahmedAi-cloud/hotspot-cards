@@ -62,6 +62,15 @@ void main() {
     expect(noPrice.length, lessThan(bytes.length));
   });
 
+  test('card size label drops a trailing .0', () {
+    expect(cardSizeLabel(1000), '1 جيجا');
+    expect(cardSizeLabel(1024), '1 جيجا');
+    expect(cardSizeLabel(2050), '2 جيجا');
+    expect(cardSizeLabel(10240), '10 جيجا');
+    expect(cardSizeLabel(1536), '1.5 جيجا');
+    expect(cardSizeLabel(0), 'بدون حد');
+  });
+
   test('settings round-trip exec_disabled (was always reset to false)', () {
     const locked = HotspotSettings(execDisabled: true);
     expect(HotspotSettings.fromJson(locked.toJson()).execDisabled, true);

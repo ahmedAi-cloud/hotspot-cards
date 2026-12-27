@@ -3,6 +3,13 @@ import 'dart:math' as math;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
+/// الحجم اللي بيتكتب على الكارت: 1000 ميجا = «1 جيجا» مش «1.0 جيجا»، و1536 = «1.5 جيجا».
+String cardSizeLabel(num dataMb) {
+  if (dataMb <= 0) return 'بدون حد';
+  final gb = (dataMb / 1024).toStringAsFixed(1);
+  return '${gb.endsWith('.0') ? gb.substring(0, gb.length - 2) : gb} جيجا';
+}
+
 /// ورقة الطباعة: A4، 40 كارت، 4×10، 46×25 مم، أبيض وأسود، من غير QR.
 /// الكارت شكل تذكرة: WIFI والكود والحجم على الشمال، وبلوك السعر الأسود على اليمين.
 ///

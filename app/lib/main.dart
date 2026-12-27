@@ -2578,9 +2578,7 @@ class _VouchersScreenState extends State<VouchersScreen> {
   String get _sizeLabel {
     final p = _selected;
     if (p == null) return '';
-    if (p.dataMb <= 0) return 'بدون حد';
-    final gb = p.dataMb / 1024;
-    return '${gb == gb.roundToDouble() ? gb.toStringAsFixed(0) : gb.toStringAsFixed(1)} جيجا';
+    return cardSizeLabel(p.dataMb);
   }
 
   String get _priceLabel {
@@ -2765,11 +2763,7 @@ class _VouchersScreenState extends State<VouchersScreen> {
       for (final e in _profiles) {
         if (e.profile.id == profileId) prof = e.profile;
       }
-      final size = prof == null
-          ? ''
-          : (prof.dataMb <= 0
-              ? 'بدون حد'
-              : '${(prof.dataMb / 1024) == (prof.dataMb / 1024).roundToDouble() ? (prof.dataMb / 1024).toStringAsFixed(0) : (prof.dataMb / 1024).toStringAsFixed(1)} جيجا');
+      final size = prof == null ? '' : cardSizeLabel(prof.dataMb);
       final price = (prof == null || prof.price <= 0)
           ? ''
           : '${prof.price == prof.price.roundToDouble() ? prof.price.toStringAsFixed(0) : prof.price.toStringAsFixed(1)} جنيه';

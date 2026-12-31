@@ -255,7 +255,7 @@ String remainLabelFor({required int expiresAt, required int remainBytes, require
     if (days <= 10) return 'باقي $days أيام';
     return 'باقي $days يوم';
   }
-  if (remainBytes >= 0) return humanBytes(remainBytes);
+  if (remainBytes >= 0) return humanData(remainBytes);
   if (remainSec >= 0) return humanDuration(remainSec);
   return 'بدون حد';
 }
@@ -349,6 +349,15 @@ String humanBytes(int bytes) {
   if (bytes >= 1024 * mb) return '${(bytes / (1024 * mb)).toStringAsFixed(2)} جيجا';
   if (bytes >= mb) return '${(bytes / mb).toStringAsFixed(0)} ميجا';
   return '${(bytes / 1024).toStringAsFixed(0)} كيلو';
+}
+
+/// بيانات الكروت: زي humanBytes بس الجيجا = 1000 ميجا، زي ما البروفايل متكتب
+/// (كارت 10000 ميجا = «10 جيجا» مش «9.77 جيجا»).
+String humanData(int bytes) {
+  const mb = 1024 * 1024;
+  if (bytes < 1000 * mb) return humanBytes(bytes);
+  final s = (bytes / (1000 * mb)).toStringAsFixed(2);
+  return '${s.replaceFirst(RegExp(r'\.?0+$'), '')} جيجا';
 }
 
 /// سرعة لحظية: بايت/ثانية → «3.2 ميجا» أو «512 كيلو»

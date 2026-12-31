@@ -24,6 +24,6 @@ void main() {
     });
     expect(c.statusAr, 'جديد');
     expect(c.batch, 'مستورد');
-    expect(c.remainLabel, '2.00 جيجا');
+    expect(c.remainLabel, '2.05 جيجا');
   });
 }

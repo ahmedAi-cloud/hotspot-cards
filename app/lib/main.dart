@@ -976,7 +976,7 @@ class _ActiveScreenState extends State<ActiveScreen> {
             style: const TextStyle(
                 fontFamily: 'monospace', fontSize: 11.5, color: Colors.black54)),
         const SizedBox(height: 3),
-        Text('${humanDuration(elapsed)} · ${humanBytes(it.cardUsedBytes)} · ${it.remainLabel}',
+        Text('${humanDuration(elapsed)} · ${humanData(it.cardUsedBytes)} · ${it.remainLabel}',
             style: const TextStyle(fontSize: 12, color: Colors.black87)),
         const SizedBox(height: 2),
         Row(children: [
@@ -1089,7 +1089,7 @@ class _ActiveScreenState extends State<ActiveScreen> {
                                 // استهلاك الكارت كله وباقي الباقة — من غير ما تروح لتاب الكروت
                                 SizedBox(
                                   width: 105,
-                                  child: Text(humanBytes(it.cardUsedBytes),
+                                  child: Text(humanData(it.cardUsedBytes),
                                       style: const TextStyle(
                                           fontFamily: 'monospace', fontSize: 12.5)),
                                 ),
@@ -1335,7 +1335,7 @@ class _CardsScreenState extends State<CardsScreen> {
       builder: (ctx) => AlertDialog(
         title: Text('تجديد ${c.code}'),
         content: Text(
-            'هيتصفّر استهلاك الكارت (${humanBytes(c.usedBytes)}) وتبدأ مدة الصلاحية من دلوقتي، ولو الجهاز متصل هيتقطع ويحتاج يدخل تاني.'),
+            'هيتصفّر استهلاك الكارت (${humanData(c.usedBytes)}) وتبدأ مدة الصلاحية من دلوقتي، ولو الجهاز متصل هيتقطع ويحتاج يدخل تاني.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
           FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('جدّد')),
@@ -1413,7 +1413,7 @@ class _CardsScreenState extends State<CardsScreen> {
                   ),
                 ]),
                 const Divider(height: 18),
-                _kv('المستهلك', '${humanBytes(card.usedBytes)} · ${humanDuration(card.usedSec)}'),
+                _kv('المستهلك', '${humanData(card.usedBytes)} · ${humanDuration(card.usedSec)}'),
                 _kv('المتبقي', card.remainLabel),
                 _kv('أول استخدام', humanSince(card.firstUsed)),
                 _kv('ينتهي', card.expiresAt > 0 ? humanSince(card.expiresAt) : 'بدون تاريخ'),
@@ -1449,7 +1449,7 @@ class _CardsScreenState extends State<CardsScreen> {
                         Text(
                             'من ${humanSince(_intOf(s['start']))}'
                             '${_intOf(s['ended']) > 0 ? ' · لـ ${humanSince(_intOf(s['ended']))}' : ''}'
-                            ' · استهلاك ${humanBytes(_intOf(s['last_bytes']))}',
+                            ' · استهلاك ${humanData(_intOf(s['last_bytes']))}',
                             style: const TextStyle(fontSize: 12, color: Colors.black54)),
                       ]),
                     ),
@@ -1790,7 +1790,7 @@ class _CardsScreenState extends State<CardsScreen> {
             Text('${c.profileName}${c.batch.isEmpty ? '' : ' · ${c.batch}'}',
                 style: const TextStyle(fontSize: 12.5, color: Colors.black54)),
             const SizedBox(height: 2),
-            Text('استهلاك ${humanBytes(c.usedBytes)} · ${humanDuration(c.usedSec)} · باقي ${c.remainLabel}',
+            Text('استهلاك ${humanData(c.usedBytes)} · ${humanDuration(c.usedSec)} · باقي ${c.remainLabel}',
                 style: const TextStyle(fontSize: 12, color: Colors.black87)),
             if (c.note.isNotEmpty) ...[
               const SizedBox(height: 2),
@@ -1984,7 +1984,7 @@ class _CardsScreenState extends State<CardsScreen> {
                                                 fontFamily: 'monospace', fontSize: 12.5))),
                                     SizedBox(
                                         width: 110,
-                                        child: Text(humanBytes(c.usedBytes),
+                                        child: Text(humanData(c.usedBytes),
                                             style: const TextStyle(
                                                 fontFamily: 'monospace', fontSize: 12.5))),
                                     SizedBox(

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"html"
 	"log"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -1083,13 +1084,15 @@ func (s *Server) handleFASLogin(w http.ResponseWriter, r *http.Request) {
 	s.statusPage(w, st, info, &sess, sess.Code, "انت متصل ✓ — الكارت "+sess.Code, toneOK, s.continueBtn(continueURL(info)))
 }
 
+// humanBytes: بيانات الكارت. الجيجا = 1000 ميجا، زي ما البروفايل متكتب
+// (5000 ميجا = «5 جيجا» مش «4.88 جيجا»).
 func humanBytes(b int64) string {
 	if b < 0 {
 		return "بدون حد"
 	}
 	const mb = 1024 * 1024
-	if b >= 1024*mb {
-		return strconv.FormatFloat(float64(b)/(1024*mb), 'f', 2, 64) + " جيجا"
+	if b >= 1000*mb {
+		return strconv.FormatFloat(math.Round(float64(b)/(1000*mb)*100)/100, 'f', -1, 64) + " جيجا"
 	}
 	return strconv.FormatFloat(float64(b)/mb, 'f', 0, 64) + " ميجا"
 }

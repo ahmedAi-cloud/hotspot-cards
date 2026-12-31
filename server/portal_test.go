@@ -17,7 +17,7 @@ func portalFixture(t *testing.T) (*Server, *Card, *Profile, string) {
 	srv := testServer(t)
 	p, err := srv.store.UpsertProfile(Profile{
 		Name: "باقة 10 جيجا", DownKbps: 4096, UpKbps: 2048,
-		DataMB: 10240, ValidityDays: 30, SessionMin: 0, Price: 100,
+		DataMB: 10000, ValidityDays: 30, SessionMin: 0, Price: 100,
 	})
 	if err != nil {
 		t.Fatalf("profile: %v", err)
@@ -28,7 +28,7 @@ func portalFixture(t *testing.T) (*Server, *Card, *Profile, string) {
 	}
 	c, _ := srv.store.Card(codes[0])
 	c.FirstUsed = time.Now().Unix() - 5*86400
-	c.UsedBytes = 3 * 1024 * 1024 * 1024
+	c.UsedBytes = 3000 * 1024 * 1024
 	return srv, c, &p, codes[0]
 }
 
@@ -53,7 +53,7 @@ func TestPortalPages(t *testing.T) {
 
 	sess := &Session{Code: code, LimitSec: 0, LastSec: 0, LastBytes: c.UsedBytes}
 	status := srv.portalStatus(st, info, sess, c, p, "الكارت شغال", toneOK, "")
-	for _, want := range []string{"المتبقي من الباقة", "المستهلك", "الأيام المتبقية", "25 يوم", "7.00 جيجا", `class="bar"`} {
+	for _, want := range []string{"المتبقي من الباقة", "المستهلك", "الأيام المتبقية", "25 يوم", "<b>7 جيجا</b>", `class="bar"`} {
 		if !strings.Contains(status, want) {
 			t.Fatalf("صفحة الحالة ناقصة %q", want)
 		}
@@ -147,7 +147,7 @@ func TestPortalPricesRoundsGB(t *testing.T) {
 		}
 	}
 	out := srv.portalPrices(srv.store.Settings(), fasInfo{})
-	for _, want := range []string{"1000 ميجا", "2 جيجا", "10 جيجا", "20 جيجا"} {
+	for _, want := range []string{"1 جيجا", "2 جيجا", "10 جيجا", "20 جيجا"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("صفحة الأسعار ناقصة %q (المفروض تقريب لأقرب جيجا): %s", want, out)
 		}

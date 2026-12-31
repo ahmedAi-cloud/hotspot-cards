@@ -36,11 +36,7 @@ func csvLine(fields []string) string {
 func remainText(v CardView) string {
 	switch {
 	case v.RemainBytes >= 0:
-		mb := float64(v.RemainBytes) / (1024 * 1024)
-		if mb >= 1024 {
-			return fmt.Sprintf("%.1f جيجا", mb/1024)
-		}
-		return fmt.Sprintf("%.0f ميجا", mb)
+		return humanBytes(v.RemainBytes)
 	case v.RemainSec >= 0:
 		h := float64(v.RemainSec) / 3600
 		if h >= 1 {

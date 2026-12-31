@@ -12,6 +12,16 @@ void main() {
     expect(humanBytes(1024 * 1024 * 1024), '1.00 جيجا');
     expect(humanBytes(512 * 1024 * 1024), '512 ميجا');
     expect(humanBytes(-1), 'بدون حد');
+    const mb = 1024 * 1024;
+    expect(humanData(1000 * mb), '1 جيجا');
+    expect(humanData(2000 * mb), '2 جيجا');
+    expect(humanData(5000 * mb), '5 جيجا');
+    expect(humanData(10000 * mb), '10 جيجا');
+    expect(humanData(100000 * mb), '100 جيجا');
+    expect(humanData(1500 * mb), '1.5 جيجا');
+    expect(humanData(9770 * mb), '9.77 جيجا');
+    expect(humanData(999 * mb), '999 ميجا');
+    expect(humanData(-1), 'بدون حد');
     expect(humanDuration(3600), '1:00 ساعة');
     expect(humanDuration(90), '1 دقيقة');
     expect(humanDuration(-1), 'بدون حد');

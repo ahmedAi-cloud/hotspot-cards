@@ -200,16 +200,14 @@ func mbps(kbps int) string {
 	return strconv.FormatFloat(v, 'f', -1, 64) + " ميجا"
 }
 
-// roundedGB: حجم الباقة في صفحة الأسعار لأقرب رقم صحيح بالجيجا (2000 ميجا بتبقى
-// "2 جيجا" مش "1.95 جيجا") — عشان الرقم يبقى الرقم اللي البايع قصده، مش الناتج
-// الدقيق لتحويل الميجا. صفحة الاستهلاك (usageHTML) لسه بتستخدم humanBytes
-// العادية لأن المتبقي/المستهلك محتاج يبقى بالظبط مش مقرّب.
+// roundedGB: حجم الباقة في صفحة الأسعار، بنفس حساب الكارت المطبوع: القسمة على
+// 1000 وكسر واحد بالكتير (2000 ميجا = «2 جيجا»، و2500 = «2.5 جيجا»).
 func roundedGB(mb int) string {
 	if mb <= 0 {
 		return "بدون حد"
 	}
-	if mb >= 1024 {
-		return strconv.Itoa(int(math.Round(float64(mb)/1024.0))) + " جيجا"
+	if mb >= 1000 {
+		return strconv.FormatFloat(math.Round(float64(mb)/100)/10, 'f', -1, 64) + " جيجا"
 	}
 	return strconv.Itoa(mb) + " ميجا"
 }

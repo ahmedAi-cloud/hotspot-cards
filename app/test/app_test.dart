@@ -65,8 +65,18 @@ void main() {
   test('card size label drops a trailing .0', () {
     expect(cardSizeLabel(1000), '1 جيجا');
     expect(cardSizeLabel(1024), '1 جيجا');
+    expect(cardSizeLabel(2000), '2 جيجا');
+    expect(cardSizeLabel(3000), '3 جيجا');
+    expect(cardSizeLabel(5000), '5 جيجا');
+    expect(cardSizeLabel(5120), '5.1 جيجا');
+    expect(cardSizeLabel(10000), '10 جيجا');
+    expect(cardSizeLabel(25600), '25.6 جيجا');
+    expect(cardSizeLabel(100000), '100 جيجا');
+    expect(cardSizeLabel(1500), '1.5 جيجا');
+    expect(cardSizeLabel(2500), '2.5 جيجا');
+    expect(cardSizeLabel(500), '0.5 جيجا');
     expect(cardSizeLabel(2050), '2 جيجا');
-    expect(cardSizeLabel(10240), '10 جيجا');
+    expect(cardSizeLabel(10240), '10.2 جيجا');
     expect(cardSizeLabel(1536), '1.5 جيجا');
     expect(cardSizeLabel(0), 'بدون حد');
   });
